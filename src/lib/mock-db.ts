@@ -1,9 +1,9 @@
 // === ReviewLens — Base de Datos Mock (localStorage) ===
 
-import type { AnalysisResult, AnalysisRecord, UserProfile } from '@/types'
+import type { AnalysisResult, AnalysisRecord, UserProfile, Product, ApiConfig } from '@/types'
 
-const ANALYSES_KEY = 'reviewlens_analyses'
-const USERS_KEY = 'reviewlens_users'
+const ANALYSES_KEY = 'reviewlens_analyses_v2'
+const USERS_KEY = 'reviewlens_users_v2'
 
 // ─── Helpers ───
 
@@ -29,6 +29,8 @@ const SAMPLE_ANALYSES: AnalysisRecord[] = [
   {
     id: 'analysis-seed-1',
     user_id: 'user-demo-1',
+    product_id: 'prod-elect',
+    product_name: 'Tienda de Electrónica',
     created_at: '2026-05-20T14:30:00Z',
     title: 'Análisis Tienda de Electrónica',
     review_count: 45,
@@ -126,11 +128,63 @@ const SAMPLE_ANALYSES: AnalysisRecord[] = [
         { palabra: 'recomiendo', frecuencia: 11, tipo: 'positiva' },
         { palabra: 'dañado', frecuencia: 4, tipo: 'negativa' },
       ],
+      puntuacion_sentimiento: 55,
+      calificacion_promedio: 4.1,
+      distribucion_estrellas: { '1': 2, '2': 4, '3': 6, '4': 14, '5': 19 },
+      compras_verificadas: { verificadas: 38, no_verificadas: 7 },
+      aspectos_absa: [
+        { aspecto: 'Calidad de construcción', sentimiento: 'Positivo', porcentaje_positivo: 82, porcentaje_negativo: 8, porcentaje_neutro: 10, menciones: 28, modificadores: ['premium', 'sólido', 'resistente'] },
+        { aspecto: 'Relación calidad-precio', sentimiento: 'Positivo', porcentaje_positivo: 78, porcentaje_negativo: 12, porcentaje_neutro: 10, menciones: 22, modificadores: ['competitivo', 'justo', 'económico'] },
+        { aspecto: 'Tiempos de envío', sentimiento: 'Negativo', porcentaje_positivo: 25, porcentaje_negativo: 60, porcentaje_neutro: 15, menciones: 15, modificadores: ['lento', 'retrasado', 'tardó demasiado'] },
+        { aspecto: 'Embalaje', sentimiento: 'Negativo', porcentaje_positivo: 20, porcentaje_negativo: 65, porcentaje_neutro: 15, menciones: 9, modificadores: ['insuficiente', 'pobre', 'sin protección'] },
+        { aspecto: 'Atención postventa', sentimiento: 'Positivo', porcentaje_positivo: 70, porcentaje_negativo: 15, porcentaje_neutro: 15, menciones: 11, modificadores: ['rápida', 'amable', 'resolutivo'] },
+      ],
+      clusters_tematicos: [
+        { nombre: 'Experiencia de producto', descripcion: 'Valoraciones sobre la calidad, durabilidad y rendimiento de los productos electrónicos', reseñas_asociadas: 28, sentimiento_promedio: 72, aspectos_relacionados: ['Calidad de construcción', 'Relación calidad-precio'] },
+        { nombre: 'Logística y entrega', descripcion: 'Opiniones sobre tiempos de envío, embalaje y estado del paquete al llegar', reseñas_asociadas: 18, sentimiento_promedio: -15, aspectos_relacionados: ['Tiempos de envío', 'Embalaje'] },
+        { nombre: 'Soporte y garantía', descripcion: 'Experiencias con el servicio postventa, devoluciones y cobertura de garantía', reseñas_asociadas: 11, sentimiento_promedio: 48, aspectos_relacionados: ['Atención postventa'] },
+      ],
+      frecuencia_severidad: [
+        { problema: 'Envío lento en zonas rurales', frecuencia: 15, severidad: -45, impacto_coste: 35 },
+        { problema: 'Embalaje insuficiente para productos frágiles', frecuencia: 9, severidad: -60, impacto_coste: 55 },
+        { problema: 'Falta de seguimiento proactivo', frecuencia: 6, severidad: -30, impacto_coste: 20 },
+        { problema: 'Producto dañado en tránsito', frecuencia: 4, severidad: -80, impacto_coste: 75 },
+      ],
+      heatmap_data: [
+        { categoria: 'Producto', aspecto: 'Calidad de construcción', sentimiento_medio: 72, menciones: 28 },
+        { categoria: 'Producto', aspecto: 'Relación calidad-precio', sentimiento_medio: 65, menciones: 22 },
+        { categoria: 'Producto', aspecto: 'Garantía', sentimiento_medio: 55, menciones: 8 },
+        { categoria: 'Logística', aspecto: 'Tiempos de envío', sentimiento_medio: -35, menciones: 15 },
+        { categoria: 'Logística', aspecto: 'Embalaje', sentimiento_medio: -50, menciones: 9 },
+        { categoria: 'Servicio', aspecto: 'Atención postventa', sentimiento_medio: 48, menciones: 11 },
+        { categoria: 'Servicio', aspecto: 'Resolución de incidencias', sentimiento_medio: 40, menciones: 7 },
+      ],
+      resumen_expandido: {
+        resumen_general: 'La tienda de electrónica demuestra un rendimiento comercial sólido con alta satisfacción general. El catálogo de productos es bien recibido por calidad y precio, pero la cadena logística presenta deficiencias que afectan la percepción final del servicio, especialmente en zonas rurales.',
+        hallazgos_clave: [
+          'El 64% de las reseñas son positivas, con calificación media de 4.1 estrellas',
+          'Los auriculares inalámbricos y cargadores rápidos concentran el 60% de las valoraciones positivas',
+          'Las zonas rurales generan el 75% de las quejas logísticas',
+          'La garantía extendida es un factor diferenciador frente a la competencia',
+        ],
+        oportunidades: [
+          'Expandir la oferta de accesorios premium con margen superior',
+          'Crear bundles de productos complementarios para aumentar ticket medio',
+          'Implementar un programa de afiliados aprovechando el alto NPS',
+        ],
+        riesgos: [
+          'Deterioro de reputación si no se abordan los problemas de embalaje',
+          'Pérdida de clientes rurales ante competidores con mejor logística',
+        ],
+        recomendacion_estrategica: 'Priorizar la inversión en infraestructura logística y embalaje protector para mantener la ventaja competitiva en calidad de producto. El alto NPS actual ofrece una ventana de oportunidad para fidelización antes de que los problemas de envío erosionen la satisfacción.',
+      },
     },
   },
   {
     id: 'analysis-seed-2',
     user_id: 'user-demo-1',
+    product_id: 'prod-ropa',
+    product_name: 'Colección Ropa Deportiva',
     created_at: '2026-05-15T09:45:00Z',
     title: 'Reseñas Ropa Deportiva Q4',
     review_count: 128,
@@ -242,11 +296,69 @@ const SAMPLE_ANALYSES: AnalysisRecord[] = [
         { palabra: 'running', frecuencia: 12, tipo: 'neutral' },
         { palabra: 'lavado', frecuencia: 11, tipo: 'negativa' },
       ],
+      puntuacion_sentimiento: 12,
+      calificacion_promedio: 3.4,
+      distribucion_estrellas: { '1': 15, '2': 22, '3': 30, '4': 38, '5': 23 },
+      compras_verificadas: { verificadas: 108, no_verificadas: 20 },
+      aspectos_absa: [
+        { aspecto: 'Tallaje', sentimiento: 'Negativo', porcentaje_positivo: 15, porcentaje_negativo: 72, porcentaje_neutro: 13, menciones: 52, modificadores: ['inconsistente', 'pequeño', 'no coincide', 'engañoso'] },
+        { aspecto: 'Diseño y estética', sentimiento: 'Positivo', porcentaje_positivo: 85, porcentaje_negativo: 5, porcentaje_neutro: 10, menciones: 45, modificadores: ['moderno', 'bonito', 'atractivo', 'colores vivos'] },
+        { aspecto: 'Material transpirable', sentimiento: 'Positivo', porcentaje_positivo: 80, porcentaje_negativo: 10, porcentaje_neutro: 10, menciones: 38, modificadores: ['fresco', 'ligero', 'cómodo', 'respira bien'] },
+        { aspecto: 'Durabilidad', sentimiento: 'Negativo', porcentaje_positivo: 25, porcentaje_negativo: 62, porcentaje_neutro: 13, menciones: 31, modificadores: ['se rompe', 'costuras abiertas', 'desgaste rápido'] },
+        { aspecto: 'Proceso de devolución', sentimiento: 'Negativo', porcentaje_positivo: 10, porcentaje_negativo: 75, porcentaje_neutro: 15, menciones: 24, modificadores: ['lento', 'confuso', 'complicado', 'sin respuesta'] },
+        { aspecto: 'Precio', sentimiento: 'Positivo', porcentaje_positivo: 70, porcentaje_negativo: 18, porcentaje_neutro: 12, menciones: 19, modificadores: ['justo', 'asequible', 'buena relación'] },
+      ],
+      clusters_tematicos: [
+        { nombre: 'Problemas de ajuste y tallas', descripcion: 'Reseñas centradas en la inconsistencia del tallaje, necesidad de cambios y frustración con la guía de tallas', reseñas_asociadas: 52, sentimiento_promedio: -45, aspectos_relacionados: ['Tallaje', 'Proceso de devolución'] },
+        { nombre: 'Diseño y materiales', descripcion: 'Opiniones sobre la apariencia visual, calidad de tejidos y tecnología transpirable', reseñas_asociadas: 48, sentimiento_promedio: 62, aspectos_relacionados: ['Diseño y estética', 'Material transpirable'] },
+        { nombre: 'Durabilidad y mantenimiento', descripcion: 'Experiencias con el desgaste tras lavados repetidos y resistencia de las costuras', reseñas_asociadas: 31, sentimiento_promedio: -38, aspectos_relacionados: ['Durabilidad'] },
+        { nombre: 'Valor por dinero', descripcion: 'Percepciones sobre si el precio justifica la calidad ofrecida', reseñas_asociadas: 19, sentimiento_promedio: 35, aspectos_relacionados: ['Precio'] },
+      ],
+      frecuencia_severidad: [
+        { problema: 'Tallaje inconsistente con la guía publicada', frecuencia: 52, severidad: -65, impacto_coste: 70 },
+        { problema: 'Costuras abiertas tras 10-15 lavados', frecuencia: 31, severidad: -55, impacto_coste: 60 },
+        { problema: 'Devoluciones lentas y confusas', frecuencia: 24, severidad: -50, impacto_coste: 45 },
+        { problema: 'Decoloración prematura', frecuencia: 12, severidad: -35, impacto_coste: 30 },
+        { problema: 'Tiempo de respuesta de soporte > 48h', frecuencia: 16, severidad: -40, impacto_coste: 25 },
+      ],
+      heatmap_data: [
+        { categoria: 'Producto', aspecto: 'Diseño', sentimiento_medio: 68, menciones: 45 },
+        { categoria: 'Producto', aspecto: 'Material transpirable', sentimiento_medio: 60, menciones: 38 },
+        { categoria: 'Producto', aspecto: 'Tallaje', sentimiento_medio: -52, menciones: 52 },
+        { categoria: 'Producto', aspecto: 'Durabilidad', sentimiento_medio: -40, menciones: 31 },
+        { categoria: 'Producto', aspecto: 'Precio', sentimiento_medio: 35, menciones: 19 },
+        { categoria: 'Servicio', aspecto: 'Proceso de devolución', sentimiento_medio: -55, menciones: 24 },
+        { categoria: 'Servicio', aspecto: 'Atención al cliente', sentimiento_medio: -30, menciones: 18 },
+        { categoria: 'Logística', aspecto: 'Envío', sentimiento_medio: 40, menciones: 15 },
+      ],
+      resumen_expandido: {
+        resumen_general: 'La colección de ropa deportiva Q4 presenta un rendimiento mixto con fortalezas claras en diseño y materiales transpirables, pero debilidades críticas en tallaje y durabilidad que generan un volumen elevado de devoluciones y frustración en los compradores. La línea de running supera significativamente a la línea de gimnasio en satisfacción.',
+        hallazgos_clave: [
+          'El 40% de los compradores reportan problemas con las tallas, generando un alto volumen de devoluciones',
+          'La línea de running tiene un NPS de 58, mientras que la de gimnasio cae a 11',
+          'Los diseños reciben un 85% de valoraciones positivas, siendo el punto más fuerte',
+          'Las costuras de la línea de gimnasio fallan tras 10-15 ciclos de lavado',
+        ],
+        oportunidades: [
+          'Reposicionar la línea de running como producto premium con mayor margen',
+          'Implementar realidad aumentada para probador virtual y reducir devoluciones por talla',
+          'Colaborar con influencers de fitness para generar contenido de usuario real',
+          'Lanzar línea de tallas inclusivas aprovechando la demanda no atendida',
+        ],
+        riesgos: [
+          'El problema de tallaje puede convertirse en narrativa dominante en redes sociales',
+          'La baja durabilidad de la línea de gimnasio erosiona la confianza en toda la marca',
+          'Los tiempos de respuesta de soporte pueden escalar quejas a reseñas públicas negativas',
+        ],
+        recomendacion_estrategica: 'Abordar de forma urgente la estandarización del tallaje mediante auditoría completa de la cadena de producción. Paralelamente, reforzar las costuras de la línea de gimnasio con doble pespunte. Estas dos acciones combinadas podrían elevar el NPS de 34 a 55+ en el próximo trimestre.',
+      },
     },
   },
   {
     id: 'analysis-seed-3',
     user_id: 'user-demo-1',
+    product_id: 'prod-cosmetica',
+    product_name: 'Cosmética Natural',
     created_at: '2026-05-10T16:20:00Z',
     title: 'Marketplace Cosmética Natural',
     review_count: 67,
@@ -341,11 +453,67 @@ const SAMPLE_ANALYSES: AnalysisRecord[] = [
         { palabra: 'eficaz', frecuencia: 13, tipo: 'positiva' },
         { palabra: 'tonos', frecuencia: 9, tipo: 'negativa' },
       ],
+      puntuacion_sentimiento: 68,
+      calificacion_promedio: 4.5,
+      distribucion_estrellas: { '1': 1, '2': 3, '3': 7, '4': 18, '5': 38 },
+      compras_verificadas: { verificadas: 59, no_verificadas: 8 },
+      aspectos_absa: [
+        { aspecto: 'Ingredientes naturales', sentimiento: 'Positivo', porcentaje_positivo: 92, porcentaje_negativo: 3, porcentaje_neutro: 5, menciones: 41, modificadores: ['puro', 'orgánico', 'sin químicos', 'transparente'] },
+        { aspecto: 'Eficacia', sentimiento: 'Positivo', porcentaje_positivo: 88, porcentaje_negativo: 5, porcentaje_neutro: 7, menciones: 35, modificadores: ['funciona', 'resultados visibles', 'hidrata bien', 'suaviza'] },
+        { aspecto: 'Packaging', sentimiento: 'Positivo', porcentaje_positivo: 85, porcentaje_negativo: 5, porcentaje_neutro: 10, menciones: 22, modificadores: ['reciclable', 'bonito', 'minimalista', 'eco'] },
+        { aspecto: 'Precio', sentimiento: 'Negativo', porcentaje_positivo: 20, porcentaje_negativo: 65, porcentaje_neutro: 15, menciones: 18, modificadores: ['caro', 'elevado', 'no asequible', 'premium'] },
+        { aspecto: 'Gama de tonos', sentimiento: 'Negativo', porcentaje_positivo: 10, porcentaje_negativo: 75, porcentaje_neutro: 15, menciones: 12, modificadores: ['limitada', 'poca variedad', 'no inclusivo'] },
+      ],
+      clusters_tematicos: [
+        { nombre: 'Calidad e ingredientes', descripcion: 'Valoraciones sobre la composición natural, pureza y trazabilidad de los ingredientes', reseñas_asociadas: 41, sentimiento_promedio: 82, aspectos_relacionados: ['Ingredientes naturales', 'Eficacia'] },
+        { nombre: 'Experiencia sensorial', descripcion: 'Opiniones sobre textura, aroma, absorción y resultados visibles de los productos', reseñas_asociadas: 35, sentimiento_promedio: 75, aspectos_relacionados: ['Eficacia'] },
+        { nombre: 'Sostenibilidad', descripcion: 'Percepciones sobre el compromiso ecológico, packaging reciclable y huella ambiental', reseñas_asociadas: 22, sentimiento_promedio: 78, aspectos_relacionados: ['Packaging'] },
+        { nombre: 'Accesibilidad', descripcion: 'Preocupaciones sobre precios elevados e inclusividad en la gama de tonos de maquillaje', reseñas_asociadas: 20, sentimiento_promedio: -30, aspectos_relacionados: ['Precio', 'Gama de tonos'] },
+      ],
+      frecuencia_severidad: [
+        { problema: 'Precio percibido como elevado', frecuencia: 18, severidad: -35, impacto_coste: 40 },
+        { problema: 'Gama de tonos limitada para pieles oscuras', frecuencia: 12, severidad: -50, impacto_coste: 55 },
+        { problema: 'Caducidad corta en algunos productos', frecuencia: 6, severidad: -40, impacto_coste: 30 },
+        { problema: 'Disponibilidad limitada de ciertos productos', frecuencia: 5, severidad: -25, impacto_coste: 20 },
+      ],
+      heatmap_data: [
+        { categoria: 'Producto', aspecto: 'Ingredientes naturales', sentimiento_medio: 85, menciones: 41 },
+        { categoria: 'Producto', aspecto: 'Eficacia', sentimiento_medio: 78, menciones: 35 },
+        { categoria: 'Producto', aspecto: 'Gama de tonos', sentimiento_medio: -55, menciones: 12 },
+        { categoria: 'Producto', aspecto: 'Caducidad', sentimiento_medio: -30, menciones: 6 },
+        { categoria: 'Precio', aspecto: 'Relación calidad-precio', sentimiento_medio: -25, menciones: 18 },
+        { categoria: 'Experiencia', aspecto: 'Packaging ecológico', sentimiento_medio: 75, menciones: 22 },
+        { categoria: 'Experiencia', aspecto: 'Atención personalizada', sentimiento_medio: 70, menciones: 14 },
+        { categoria: 'Servicio', aspecto: 'Recomendaciones de productos', sentimiento_medio: 65, menciones: 10 },
+      ],
+      resumen_expandido: {
+        resumen_general: 'El marketplace de cosmética natural alcanza niveles de satisfacción excepcionales gracias a la calidad genuina de los ingredientes y la eficacia demostrada de los productos. La comunidad de compradores es leal y comprometida con los valores ecológicos de la marca. Las áreas de mejora se limitan a la accesibilidad económica y la diversidad de la gama.',
+        hallazgos_clave: [
+          'El 92% de las menciones sobre ingredientes son positivas, el ratio más alto de todas las categorías',
+          'Las cremas hidratantes y los sérum concentran el 55% de las reseñas positivas',
+          'El NPS de 71 está en el cuartil superior del sector cosmético',
+          'Las compras verificadas representan el 88% del total, indicando alta confianza',
+        ],
+        oportunidades: [
+          'Lanzar gama inclusiva de tonos de maquillaje para pieles oscuras (mercado desatendido)',
+          'Crear línea económica "Esenciales" con productos base a precio accesible',
+          'Desarrollar programa de suscripción mensual con descuento del 15-20%',
+          'Potenciar la comunidad con programa de embajadoras de marca',
+        ],
+        riesgos: [
+          'La falta de inclusividad en tonos puede generar percepción negativa en redes sociales',
+          'Los precios elevados limitan el crecimiento en segmentos de mercado masivo',
+          'La caducidad corta puede generar desperdicio y frustración en clientes ocasionales',
+        ],
+        recomendacion_estrategica: 'Capitalizar el excepcional NPS ampliando la gama de tonos y creando una línea de entrada accesible. La comunidad leal actual es el mejor activo de la marca; invertir en programas de fidelización y embajadoras permitirá crecer orgánicamente sin necesidad de grandes inversiones en adquisición.',
+      },
     },
   },
   {
     id: 'analysis-seed-4',
     user_id: 'user-demo-1',
+    product_id: 'prod-gadgets',
+    product_name: 'Gadgets y Accesorios Tech',
     created_at: '2026-05-05T11:00:00Z',
     title: 'Gadgets y Accesorios Tech',
     review_count: 89,
@@ -458,6 +626,65 @@ const SAMPLE_ANALYSES: AnalysisRecord[] = [
         { palabra: 'basura', frecuencia: 8, tipo: 'negativa' },
         { palabra: 'chino', frecuencia: 14, tipo: 'negativa' },
       ],
+      puntuacion_sentimiento: -42,
+      calificacion_promedio: 2.1,
+      distribucion_estrellas: { '1': 35, '2': 22, '3': 14, '4': 10, '5': 8 },
+      compras_verificadas: { verificadas: 72, no_verificadas: 17 },
+      aspectos_absa: [
+        { aspecto: 'Calidad de fabricación', sentimiento: 'Negativo', porcentaje_positivo: 10, porcentaje_negativo: 82, porcentaje_neutro: 8, menciones: 41, modificadores: ['defectuoso', 'frágil', 'mala calidad', 'se rompe'] },
+        { aspecto: 'Instrucciones', sentimiento: 'Negativo', porcentaje_positivo: 5, porcentaje_negativo: 88, porcentaje_neutro: 7, menciones: 33, modificadores: ['en chino', 'ilegible', 'incomprensible', 'sin traducir'] },
+        { aspecto: 'Política de devoluciones', sentimiento: 'Negativo', porcentaje_positivo: 8, porcentaje_negativo: 80, porcentaje_neutro: 12, menciones: 28, modificadores: ['pesadilla', 'imposible', 'lento', 'costes ocultos'] },
+        { aspecto: 'Precio', sentimiento: 'Positivo', porcentaje_positivo: 72, porcentaje_negativo: 15, porcentaje_neutro: 13, menciones: 25, modificadores: ['barato', 'económico', 'accesible'] },
+        { aspecto: 'Cables y adaptadores', sentimiento: 'Positivo', porcentaje_positivo: 75, porcentaje_negativo: 12, porcentaje_neutro: 13, menciones: 15, modificadores: ['funciona', 'cumple', 'buen precio'] },
+        { aspecto: 'Representación del producto', sentimiento: 'Negativo', porcentaje_positivo: 5, porcentaje_negativo: 85, porcentaje_neutro: 10, menciones: 19, modificadores: ['engañoso', 'no coincide', 'falso', 'foto trucada'] },
+      ],
+      clusters_tematicos: [
+        { nombre: 'Defectos y fiabilidad', descripcion: 'Productos que dejan de funcionar en semanas, fallos de fabricación y materiales de baja calidad', reseñas_asociadas: 41, sentimiento_promedio: -72, aspectos_relacionados: ['Calidad de fabricación'] },
+        { nombre: 'Comunicación y documentación', descripcion: 'Problemas con instrucciones en idiomas no comprensibles y descripciones de producto engañosas', reseñas_asociadas: 38, sentimiento_promedio: -65, aspectos_relacionados: ['Instrucciones', 'Representación del producto'] },
+        { nombre: 'Experiencia postventa', descripcion: 'Frustración con el proceso de devoluciones, atención al cliente ineficaz y costes ocultos', reseñas_asociadas: 28, sentimiento_promedio: -68, aspectos_relacionados: ['Política de devoluciones'] },
+        { nombre: 'Valor económico', descripcion: 'Precios bajos que atraen compradores y productos simples que cumplen su función', reseñas_asociadas: 25, sentimiento_promedio: 40, aspectos_relacionados: ['Precio', 'Cables y adaptadores'] },
+      ],
+      frecuencia_severidad: [
+        { problema: 'Producto defectuoso en primeras semanas', frecuencia: 41, severidad: -85, impacto_coste: 90 },
+        { problema: 'Instrucciones solo en chino', frecuencia: 33, severidad: -55, impacto_coste: 40 },
+        { problema: 'Devolución imposible o con costes ocultos', frecuencia: 28, severidad: -75, impacto_coste: 70 },
+        { problema: 'Fotos de producto no representativas', frecuencia: 19, severidad: -60, impacto_coste: 50 },
+        { problema: 'Atención al cliente sin resolución real', frecuencia: 22, severidad: -70, impacto_coste: 55 },
+        { problema: 'Materiales tóxicos o de olor fuerte', frecuencia: 8, severidad: -90, impacto_coste: 85 },
+      ],
+      heatmap_data: [
+        { categoria: 'Producto', aspecto: 'Calidad de fabricación', sentimiento_medio: -72, menciones: 41 },
+        { categoria: 'Producto', aspecto: 'Cables y adaptadores', sentimiento_medio: 50, menciones: 15 },
+        { categoria: 'Producto', aspecto: 'Materiales', sentimiento_medio: -65, menciones: 20 },
+        { categoria: 'Comunicación', aspecto: 'Instrucciones', sentimiento_medio: -78, menciones: 33 },
+        { categoria: 'Comunicación', aspecto: 'Fotos de producto', sentimiento_medio: -70, menciones: 19 },
+        { categoria: 'Precio', aspecto: 'Coste del producto', sentimiento_medio: 45, menciones: 25 },
+        { categoria: 'Servicio', aspecto: 'Devoluciones', sentimiento_medio: -75, menciones: 28 },
+        { categoria: 'Servicio', aspecto: 'Atención al cliente', sentimiento_medio: -68, menciones: 22 },
+      ],
+      resumen_expandido: {
+        resumen_general: 'Los gadgets y accesorios tech presentan un panorama crítico que requiere intervención inmediata. La tasa de defectos cercana al 46% es inaceptable y, combinada con un servicio postventa deficiente y comunicación engañosa, genera una espiral de insatisfacción. Solo los productos más simples (cables, adaptadores) mantienen valoraciones positivas.',
+        hallazgos_clave: [
+          'El 46% de las reseñas reportan productos defectuosos, la tasa más alta de toda la cartera',
+          'El 58% de las reseñas son negativas con una calificación media de solo 2.1 estrellas',
+          'Los cables y adaptadores son los únicos productos con más positivas que negativas',
+          'El 37% de los compradores mencionan problemas con instrucciones en chino como queja principal',
+          'El proceso de devolución genera más frustración que el propio defecto del producto',
+        ],
+        oportunidades: [
+          'Eliminar proveedores con tasa de defectos superior al 15% para mejorar calidad media',
+          'Crear contenido de instrucciones propio en español (vídeos y guías digitales)',
+          'Especializar el catálogo en cables y adaptadores donde hay ventaja competitiva real',
+          'Implementar programa de reembolso express para recuperar confianza',
+        ],
+        riesgos: [
+          'Riesgo reputacional severo: las reseñas negativas pueden afectar al SEO y posicionamiento',
+          'Posibles sanciones regulatorias por productos con materiales potencialmente tóxicos',
+          'Coste acumulado de devoluciones y reemplazos puede superar el margen de beneficio',
+          'Pérdida acelerada de clientes si no se actúa en los próximos 30-60 días',
+        ],
+        recomendacion_estrategica: 'Acción inmediata requerida: implementar control de calidad con inspección al 100% antes de envío, y simplificar radicalmente las devoluciones con reembolso en 24h. A medio plazo, auditar toda la cadena de proveedores y eliminar los que no cumplan estándares mínimos. Considerar pivotar el catálogo hacia accesorios simples donde la marca ya tiene tracción positiva.',
+      },
     },
   },
 ]
@@ -494,14 +721,21 @@ export function saveAnalysis(
   userId: string,
   title: string,
   result: AnalysisResult,
-  reviewCount: number
+  reviewCount: number,
+  productId?: string,
+  productName?: string
 ): AnalysisRecord {
   seedAnalysesIfNeeded()
   const all = getStoredAnalyses()
 
+  const finalProductName = productName || 'General'
+  const finalProductId = productId || finalProductName.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+
   const record: AnalysisRecord = {
     id: `analysis-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     user_id: userId,
+    product_id: finalProductId,
+    product_name: finalProductName,
     created_at: new Date().toISOString(),
     title,
     review_count: reviewCount,
@@ -608,4 +842,85 @@ export function getAnalysisStats(userId: string) {
     avg_nps,
     sentiment_distribution,
   }
+}
+
+export function getApiConfig(userId: string): ApiConfig {
+  if (typeof window === 'undefined') return { serpapi_key: '' }
+  try {
+    const raw = localStorage.getItem(`reviewlens_config_${userId}`)
+    if (!raw) return { serpapi_key: '' }
+    return JSON.parse(raw)
+  } catch {
+    return { serpapi_key: '' }
+  }
+}
+
+export function saveApiConfig(userId: string, config: ApiConfig): void {
+  if (typeof window === 'undefined') return
+  localStorage.setItem(`reviewlens_config_${userId}`, JSON.stringify(config))
+}
+
+export function getAnalysesByProduct(userId: string, productId: string): AnalysisRecord[] {
+  return getAnalyses(userId).filter(a => a.product_id === productId)
+}
+
+export function getProducts(userId: string): Product[] {
+  const analyses = getAnalyses(userId)
+  const productMap: Record<string, {
+    name: string;
+    total_reviews: number;
+    total_analyses: number;
+    last_analysis_date: string;
+    nps_sum: number;
+    sentiments: string[];
+  }> = {}
+
+  analyses.forEach(a => {
+    const pId = a.product_id || 'default-product'
+    const pName = a.product_name || 'General'
+    if (!productMap[pId]) {
+      productMap[pId] = {
+        name: pName,
+        total_reviews: 0,
+        total_analyses: 0,
+        last_analysis_date: a.created_at,
+        nps_sum: 0,
+        sentiments: []
+      }
+    }
+    const pm = productMap[pId]
+    pm.total_reviews += a.review_count
+    pm.total_analyses += 1
+    pm.nps_sum += (Number(a.nps) || 0)
+    pm.sentiments.push(a.sentiment)
+    if (new Date(a.created_at).getTime() > new Date(pm.last_analysis_date).getTime()) {
+      pm.last_analysis_date = a.created_at
+    }
+  })
+
+  return Object.entries(productMap).map(([id, pm]) => {
+    const counts: Record<string, number> = { Positivo: 0, Negativo: 0, Mixto: 0, Neutral: 0 }
+    pm.sentiments.forEach(s => { counts[s] = (counts[s] || 0) + 1 })
+    const avg_sentiment = Object.keys(counts).reduce((a, b) => counts[a] > counts[b] ? a : b) as any
+
+    let emoji = '📦'
+    const nameLower = pm.name.toLowerCase()
+    if (nameLower.includes('electrónica') || nameLower.includes('tech') || nameLower.includes('gadget')) emoji = '🔌'
+    else if (nameLower.includes('ropa') || nameLower.includes('vestir') || nameLower.includes('moda')) emoji = '👕'
+    else if (nameLower.includes('cosmética') || nameLower.includes('natural') || nameLower.includes('cuidado')) emoji = '🌿'
+    else if (nameLower.includes('caf')) emoji = '☕'
+    else if (nameLower.includes('restaurante') || nameLower.includes('pizza') || nameLower.includes('burger')) emoji = '🍕'
+
+    return {
+      id,
+      name: pm.name,
+      user_id: userId,
+      total_reviews: pm.total_reviews,
+      total_analyses: pm.total_analyses,
+      last_analysis_date: pm.last_analysis_date,
+      avg_nps: pm.total_analyses > 0 ? Math.round(pm.nps_sum / pm.total_analyses) : 0,
+      avg_sentiment,
+      thumbnail_emoji: emoji
+    }
+  })
 }

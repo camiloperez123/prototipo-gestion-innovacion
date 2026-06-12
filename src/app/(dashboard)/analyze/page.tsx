@@ -1,30 +1,76 @@
 "use client";
 
 import { useState, useEffect, Suspense } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/mock-auth';
-import { getAnalysisById, saveAnalysis, getUserProfile } from '@/lib/mock-db';
-import type { AnalysisResult } from '@/types';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { getAnalysisById, saveAnalysis, getApiConfig } from '@/lib/mock-db';
+import type { AnalysisResult, GoogleMapsResult, GoogleReview, AspectoABSA } from '@/types';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, BarChart, Bar, Cell, PieChart, Pie, ScatterChart, Scatter, ZAxis, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar } from 'recharts';
+import { fetchStoreProductsAndReviews, getStratifiedSample, EcommerceProduct, EcommerceReview } from '@/lib/ecommerce-api';
 
 function AnalyzePageContent() {
   const { user } = useAuth();
   const searchParams = useSearchParams();
   const viewId = searchParams.get('view');
   
-  const [inputText, setInputText] = useState('');
+  // Modes: 'text' (manual), 'store' (eCommerce API), 'json' (JSON upload)
+  const [activeMode, setActiveMode] = useState<'text' | 'store' | 'json'>('store');
+  
+  // Basic states
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState('');
   
-  // Calculate reviews count from input
-  const detectedReviews = inputText.split(/\n\s*\n/).filter(r => r.trim().length > 0).length;
+  // Text Mode states
+  const [manualText, setManualText] = useState('');
+  const [manualProductName, setManualProductName] = useState('');
+  const detectedReviews = manualText.split(/\n\s*\n/).filter(r => r.trim().length > 0).length;
+  
+  // JSON Mode states
+  const [jsonFile, setJsonFile] = useState<File | null>(null);
+  const [jsonFileName, setJsonFileName] = useState('');
+  const [jsonRawData, setJsonRawData] = useState<any[]>([]);
+  const [productKey, setProductKey] = useState('producto'); // Campo del JSON que define el producto
+  
+  // Store Analysis states
+  const [storeLoading, setStoreLoading] = useState(false);
+  const [storeProducts, setStoreProducts] = useState<EcommerceProduct[]>([]);
+  const [storeReviews, setStoreReviews] = useState<EcommerceReview[]>([]);
+  const [selectedStoreProducts, setSelectedStoreProducts] = useState<Record<number, boolean>>({});
+  const [storeDomain, setStoreDomain] = useState('');
+  const [storePlatform, setStorePlatform] = useState('shopify');
+  const [storeConnected, setStoreConnected] = useState(false);
+  
+  // Analysis Options
+  const [analysisScope, setAnalysisScope] = useState<'store' | 'product'>('store');
+  const [limitMode, setLimitMode] = useState<'test' | 'unlimited'>('test');
+  
+  // Progress tracker for parallel analyses
+  const [analysisProgress, setAnalysisProgress] = useState<{
+    [key: string]: {
+      status: 'pending' | 'fetching' | 'analyzing' | 'completed' | 'error';
+      message: string;
+      reviewCount?: number;
+    }
+  }>({});
+  
+  // Multi-Product Results
+  // Key: product name, Value: AnalysisResult & { recordId?: string }
+  const [results, setResults] = useState<Record<string, AnalysisResult & { recordId?: string }>>({});
+  const [activeResultTab, setActiveResultTab] = useState<string>('');
 
+  // Carga de reporte existente desde URL (?view=id)
   useEffect(() => {
     if (viewId) {
       const record = getAnalysisById(viewId);
       if (record) {
-        setResult(record.result);
+        setResults({
+          [record.product_name]: {
+            ...record.result,
+            recordId: record.id
+          }
+        });
+        setActiveResultTab(record.product_name);
       }
     }
   }, [viewId]);
@@ -33,47 +79,28 @@ function AnalyzePageContent() {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    setJsonFileName(file.name);
+    setJsonFile(file);
+
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
         const json = JSON.parse(event.target?.result as string);
-        const extractedReviews: string[] = [];
-
-        const extractStrings = (obj: any) => {
-          if (Array.isArray(obj)) {
-            obj.forEach(extractStrings);
-          } else if (typeof obj === 'object' && obj !== null) {
-            const textKeys = ['text', 'content', 'comment', 'review', 'snippet', 'body', 'comentario', 'reseña', 'description'];
-            let foundText = false;
-            for (const key of textKeys) {
-              if (obj[key] && typeof obj[key] === 'string' && obj[key].length > 5) {
-                extractedReviews.push(obj[key].trim());
-                foundText = true;
-                break;
-              }
-            }
-            if (!foundText) {
-               Object.values(obj).forEach(extractStrings);
-            }
-          } else if (typeof obj === 'string' && obj.length > 10) {
-             // Handle simple array of strings if it happens
-          }
-        };
-
-        extractStrings(json);
-
-        // Also check if json is just a flat array of strings
-        if (Array.isArray(json) && typeof json[0] === 'string') {
-           json.forEach(str => {
-             if (typeof str === 'string' && str.length > 5) extractedReviews.push(str.trim());
-           });
-        }
-        
-        if (extractedReviews.length === 0) {
-          setError('No se detectaron reseñas en el JSON. Asegúrate de que contiene campos como "text", "comment", "comentario", etc.');
-        } else {
-          setInputText(prev => prev + (prev ? '\n\n' : '') + extractedReviews.join('\n\n'));
+        if (Array.isArray(json)) {
+          setJsonRawData(json);
           setError('');
+        } else if (typeof json === 'object' && json !== null) {
+          // Si es un objeto que contiene una lista en alguna propiedad
+          const possibleArray = Object.values(json).find(val => Array.isArray(val));
+          if (possibleArray) {
+            setJsonRawData(possibleArray as any[]);
+            setError('');
+          } else {
+            setJsonRawData([json]);
+            setError('');
+          }
+        } else {
+          setError('El JSON debe contener un arreglo de reseñas.');
         }
       } catch (err) {
         setError('El archivo no es un JSON válido');
@@ -83,381 +110,1334 @@ function AnalyzePageContent() {
     e.target.value = '';
   };
 
-  const handleAnalyze = async () => {
-    if (detectedReviews === 0) return;
-    
-    if (detectedReviews > 1000) {
-      setError('El límite máximo es de 1000 reseñas por análisis.');
+  // Fetch Store Products
+  const handleFetchStore = async () => {
+    if (!storeDomain.trim()) {
+      setError('Por favor, ingresa el dominio o URL de tu tienda.');
       return;
     }
-    
-    // Limits removed as requested (up to 1000)
-
-    setLoading(true);
+    setStoreLoading(true);
     setError('');
+    try {
+      const data = await fetchStoreProductsAndReviews(storeDomain, storePlatform);
+      setStoreProducts(data.products);
+      setStoreReviews(data.reviews);
+      const initialSelection: Record<number, boolean> = {};
+      data.products.forEach((p: EcommerceProduct) => initialSelection[p.id] = false);
+      setSelectedStoreProducts(initialSelection);
+      setStoreConnected(true);
+    } catch (err: any) {
+      setError(err.message || 'Error al conectar con la tienda');
+    } finally {
+      setStoreLoading(false);
+    }
+  };
+
+  // Toggle selection
+  const toggleStoreProduct = (id: number) => {
+    setSelectedStoreProducts(prev => {
+      if (analysisScope === 'product') {
+        const next = { ...prev };
+        Object.keys(next).forEach(k => next[Number(k)] = false);
+        next[id] = true;
+        return next;
+      }
+      return { ...prev, [id] : !prev[id] };
+    });
+  };
+
+  // Ejecutar el flujo de análisis
+  const handleStartAnalysis = async () => {
+    if (!user) return;
+    
+    setError('');
+    setResults({});
+    setAnalysisProgress({});
+    setLoading(true);
 
     try {
-      const res = await fetch('/api/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reviews: inputText })
-      });
+      if (activeMode === 'text') {
+        // --- MODO TEXTO MANUAL ---
+        if (!manualText.trim()) throw new Error('Ingresa las reseñas para continuar.');
+        const storeName = manualProductName.trim() || 'Tienda Genérica';
+        const reviewsCount = manualText.split(/\n\s*\n/).filter(r => r.trim().length > 0).length;
+        
+        setAnalysisProgress({
+          [storeName]: { status: 'analyzing', message: 'Detectando productos en las reseñas...', reviewCount: reviewsCount }
+        });
 
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || 'Error al procesar el análisis');
-      }
+        const sepRes = await fetch('/api/separate-products', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reviews: manualText })
+        });
 
-      const data: AnalysisResult = await res.json();
-      setResult(data);
-      
-      // Save to mock DB
-      if (user) {
-        const titleMatch = inputText.substring(0, 30).trim();
-        const title = `Análisis - ${titleMatch}...`;
-        saveAnalysis(user.id, title, data, detectedReviews);
+        if (!sepRes.ok) {
+          throw new Error('Error al detectar y separar productos.');
+        }
+
+        const groupedProducts: Record<string, string[]> = await sepRes.json();
+        
+        const initialProgress: typeof analysisProgress = {};
+        Object.keys(groupedProducts).forEach(pName => {
+           initialProgress[pName] = { status: 'pending', message: 'Esperando análisis...', reviewCount: groupedProducts[pName].length };
+        });
+        setAnalysisProgress(initialProgress);
+
+        const tempResults: typeof results = {};
+
+        for (const pName of Object.keys(groupedProducts)) {
+           setAnalysisProgress(prev => ({ ...prev, [pName]: { ...prev[pName], status: 'analyzing', message: 'Analizando con IA...' }}));
+           
+           try {
+             const reviewsText = groupedProducts[pName].join('\n\n');
+             const analyzeRes = await fetch('/api/analyze', {
+               method: 'POST',
+               headers: { 'Content-Type': 'application/json' },
+               body: JSON.stringify({ reviews: reviewsText })
+             });
+             
+             if (!analyzeRes.ok) throw new Error('Fallo al analizar.');
+             const analysisData: AnalysisResult = await analyzeRes.json();
+             
+             const finalProductName = pName === "Atención General de la Tienda" ? storeName : `${storeName} - ${pName}`;
+             
+             const record = saveAnalysis(user.id, `Análisis - ${finalProductName}`, analysisData, groupedProducts[pName].length, undefined, finalProductName);
+             tempResults[pName] = { 
+               ...analysisData, 
+               recordId: record.id,
+               rawReviews: groupedProducts[pName].map(text => ({ product: finalProductName, rating: 0, text }))
+             };
+             
+             setAnalysisProgress(prev => ({ ...prev, [pName]: { ...prev[pName], status: 'completed', message: 'Completado' }}));
+           } catch(err: any) {
+             setAnalysisProgress(prev => ({ ...prev, [pName]: { ...prev[pName], status: 'error', message: err.message || 'Error' }}));
+           }
+        }
+        
+        setResults(tempResults);
+        const firstCompleted = Object.keys(tempResults)[0];
+        if (firstCompleted) {
+           setActiveResultTab(firstCompleted);
+        }
+
+      } else if (activeMode === 'store') {
+        // --- MODO E-COMMERCE STORE ---
+        if (storeReviews.length === 0) throw new Error('Carga los datos de tu tienda primero.');
+
+        let targetReviews: EcommerceReview[] = [];
+        let analysisName = '';
+
+        if (analysisScope === 'store') {
+          targetReviews = storeReviews;
+          analysisName = 'Análisis General Tienda';
+        } else {
+          const selectedIds = Object.keys(selectedStoreProducts).filter(id => selectedStoreProducts[Number(id)]);
+          if (selectedIds.length === 0) throw new Error('Selecciona al menos un producto para analizar.');
+          const pid = Number(selectedIds[0]);
+          targetReviews = storeReviews.filter(r => r.productId === pid);
+          const pName = storeProducts.find(p => p.id === pid)?.title || 'Producto';
+          analysisName = `Producto: ${pName}`;
+        }
+
+        const maxLimit = limitMode === 'test' ? 100 : null;
+        const sampledReviews = getStratifiedSample(targetReviews, maxLimit);
+        
+        if (sampledReviews.length === 0) throw new Error('No hay reseñas para analizar.');
+
+        setAnalysisProgress({
+          [analysisName]: { status: 'analyzing', message: `Analizando ${sampledReviews.length} reseñas con muestreo proporcional...`, reviewCount: sampledReviews.length }
+        });
+
+        const tempResults: typeof results = {};
+
+        try {
+          const reviewsText = sampledReviews.map(r => `[Producto: ${r.productName}] Calificación ${r.rating}★: ${r.comment}`).join('\n\n');
+          
+          const analyzeRes = await fetch('/api/analyze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reviews: reviewsText })
+          });
+          
+          if (!analyzeRes.ok) throw new Error('Fallo al analizar.');
+          const analysisData: AnalysisResult = await analyzeRes.json();
+          
+          const record = saveAnalysis(user.id, analysisName, analysisData, sampledReviews.length, undefined, analysisName);
+          tempResults[analysisName] = { 
+            ...analysisData, 
+            recordId: record.id,
+            rawReviews: sampledReviews.map(r => ({ product: r.productName || analysisName, rating: r.rating, text: r.comment }))
+          };
+          
+          setAnalysisProgress(prev => ({ ...prev, [analysisName]: { ...prev[analysisName], status: 'completed', message: 'Completado' }}));
+        } catch(err: any) {
+          setAnalysisProgress(prev => ({ ...prev, [analysisName]: { ...prev[analysisName], status: 'error', message: err.message || 'Error' }}));
+        }
+
+        setResults(tempResults);
+        const firstCompleted = Object.keys(tempResults)[0];
+        if (firstCompleted) {
+          setActiveResultTab(firstCompleted);
+        }
+
+      } else if (activeMode === 'json') {
+        // --- MODO UPLOAD JSON ---
+        if (jsonRawData.length === 0) throw new Error('Por favor carga un JSON válido.');
+
+        // Agrupar por la variable de producto indicada
+        const grouped: Record<string, string[]> = {};
+        
+        jsonRawData.forEach((item) => {
+          // Intentar obtener el nombre del producto según la llave ingresada
+          const pName = String(item[productKey] || item['producto'] || item['product'] || 'General').trim();
+          
+          // Buscar texto de la reseña
+          const textKeys = ['text', 'content', 'comment', 'review', 'snippet', 'body', 'comentario', 'reseña'];
+          let reviewText = '';
+          for (const key of textKeys) {
+            if (item[key] && typeof item[key] === 'string') {
+              reviewText = item[key].trim();
+              break;
+            }
+          }
+          
+          // Si no se encuentra una clave explícita de texto, ver si el objeto mismo es un string
+          if (!reviewText && typeof item === 'string') {
+            reviewText = item;
+          }
+
+          if (reviewText) {
+            if (!grouped[pName]) grouped[pName] = [];
+            grouped[pName].push(reviewText);
+          }
+        });
+
+        const productNames = Object.keys(grouped);
+        if (productNames.length === 0) {
+          throw new Error('No se detectaron textos de reseñas en el archivo. Asegúrate de incluir campos como "text" o "comentario".');
+        }
+
+        // Inicializar progress
+        const initialProgress: typeof analysisProgress = {};
+        productNames.forEach(name => {
+          initialProgress[name] = { status: 'pending', message: 'Esperando turno...', reviewCount: grouped[name].length };
+        });
+        setAnalysisProgress(initialProgress);
+
+        const tempResults: typeof results = {};
+
+        // Procesar productos secuencialmente
+        for (const name of productNames) {
+          setAnalysisProgress(prev => ({
+            ...prev,
+            [name]: { ...prev[name], status: 'analyzing', message: 'Analizando reseñas con AI...' }
+          }));
+
+          try {
+            const reviewsText = grouped[name].join('\n\n');
+            const res = await fetch('/api/analyze', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ reviews: reviewsText })
+            });
+
+            if (!res.ok) throw new Error('Fallo de respuesta del servidor analítico.');
+            const data: AnalysisResult = await res.json();
+
+            const record = saveAnalysis(user.id, `Análisis JSON - ${name}`, data, grouped[name].length, undefined, name);
+            tempResults[name] = { 
+              ...data, 
+              recordId: record.id,
+              rawReviews: grouped[name].map(text => ({ product: name, rating: 0, text }))
+            };
+
+            setAnalysisProgress(prev => ({
+              ...prev,
+              [name]: { ...prev[name], status: 'completed', message: 'Completado' }
+            }));
+          } catch (err: any) {
+            setAnalysisProgress(prev => ({
+              ...prev,
+              [name]: { ...prev[name], status: 'error', message: err.message || 'Error' }
+            }));
+          }
+        }
+
+        setResults(tempResults);
+        const firstCompleted = Object.keys(tempResults)[0];
+        if (firstCompleted) {
+          setActiveResultTab(firstCompleted);
+        }
       }
     } catch (err: any) {
-      setError(err.message || 'Ocurrió un error inesperado');
+      setError(err.message || 'Ocurrió un error inesperado durante el análisis.');
     } finally {
       setLoading(false);
     }
   };
 
-  const renderGauge = (label: string, score: number, colorClass: string) => {
+  const renderGauge = (label: string, score: number) => {
     const percentage = (score / 10) * 100;
-    const gradientColor = score >= 7 ? '#22c55e' : score >= 5 ? '#f59e0b' : '#ef4444';
+    const gradientColor = score >= 7 ? '#16A34A' : score >= 5 ? '#D97706' : '#DC2626';
     
     return (
-      <div className="glass bg-[#141420]/80 rounded-2xl p-6 border border-white/5 flex flex-col items-center justify-center relative group">
-        <h3 className="text-[#8888a0] text-sm font-medium mb-4 text-center h-10">{label}</h3>
-        <div className="relative w-24 h-24 flex items-center justify-center mb-2">
+      <div className="card p-6 bg-bg-card border border-border flex flex-col items-center justify-center shadow-sm hover:shadow-md transition">
+        <h3 className="text-text-secondary text-sm font-semibold mb-4 text-center h-5">{label}</h3>
+        <div className="relative w-20 h-20 flex items-center justify-center mb-2">
           <div className="absolute inset-0 rounded-full" style={{
             background: `conic-gradient(${gradientColor} ${percentage}%, transparent ${percentage}%)`,
-            maskImage: 'radial-gradient(transparent 55%, black 55%)',
-            WebkitMaskImage: 'radial-gradient(transparent 55%, black 55%)'
+            maskImage: 'radial-gradient(transparent 58%, black 58%)',
+            WebkitMaskImage: 'radial-gradient(transparent 58%, black 58%)'
           }}></div>
-          <div className="absolute inset-0 rounded-full border-4 border-white/5"></div>
-          <span className="text-2xl font-mono font-bold text-white">{score.toFixed(1)}</span>
+          <div className="absolute inset-0 rounded-full border-4 border-bg-secondary"></div>
+          <span className="text-xl font-bold text-text-primary font-mono">{score.toFixed(1)}</span>
         </div>
-        <span className="text-xs text-[#555570]">/ 10</span>
+        <span className="text-xs text-text-secondary">/ 10</span>
       </div>
     );
   };
 
-  if (result) {
-    // === RESULTS MODE ===
+  // Renderiza el dashboard del reporte seleccionado — Business Intelligence Edition
+  const renderDashboardResult = (result: AnalysisResult) => {
+    const totalStars = Object.values(result.distribucion_estrellas || {'1':0,'2':0,'3':0,'4':0,'5':0}).reduce((a,b)=>a+b, 0) || 1;
+    const starData = ['5','4','3','2','1'].map(s => ({
+      star: `${s}★`,
+      count: (result.distribucion_estrellas as any)?.[s] || 0,
+      pct: Math.round((((result.distribucion_estrellas as any)?.[s] || 0) / totalStars) * 100),
+    }));
+
+    const sentPieData = [
+      { name: 'Positivas', value: result.distribucion_sentimiento.positivas, fill: '#16A34A' },
+      { name: 'Negativas', value: result.distribucion_sentimiento.negativas, fill: '#DC2626' },
+      { name: 'Neutras', value: result.distribucion_sentimiento.neutras, fill: '#9CA3AF' },
+    ];
+
+    const verifiedData = result.compras_verificadas ? [
+      { name: 'Verificadas', value: result.compras_verificadas.verificadas, fill: '#16A34A' },
+      { name: 'No Verificadas', value: result.compras_verificadas.no_verificadas, fill: '#D97706' },
+    ] : [];
+
+    const heatmapCategories = [...new Set((result.heatmap_data || []).map(h => h.categoria))];
+    const heatmapAspects = [...new Set((result.heatmap_data || []).map(h => h.aspecto))];
+    const getHeatVal = (cat: string, asp: string) => (result.heatmap_data || []).find(h => h.categoria === cat && h.aspecto === asp)?.sentimiento_medio ?? 0;
+    const heatColor = (v: number) => v > 50 ? '#16A34A' : v > 20 ? '#4ADE80' : v > 0 ? '#BBF7D0' : v > -20 ? '#FEF3C7' : v > -50 ? '#FBBF24' : '#DC2626';
+
+    const bubbleData = (result.frecuencia_severidad || []).map(fs => ({
+      x: fs.frecuencia,
+      y: Math.abs(fs.severidad),
+      z: fs.impacto_coste,
+      name: fs.problema,
+    }));
+
+    const scoresRadar = [
+      { subject: 'Satisfacción', A: result.scores.satisfaccion },
+      { subject: 'Calidad', A: result.scores.calidad_producto },
+      { subject: 'Logística', A: result.scores.logistica },
+      { subject: 'Atención', A: result.scores.atencion_cliente },
+    ];
+
     return (
-      <div className="max-w-6xl mx-auto space-y-8 animate-fade-in-up pb-20">
-        <div className="flex items-center justify-between">
-          <button 
-            onClick={() => setResult(null)}
-            className="flex items-center gap-2 text-[#8888a0] hover:text-white transition"
-          >
-            <span>←</span> Volver a Nuevo Análisis
-          </button>
-          <div className="flex gap-4">
-            <button className="btn-outline flex items-center gap-2 py-2 text-sm">
-              <span>📥</span> Exportar PDF
-            </button>
-          </div>
-        </div>
+      <div className="space-y-8 animate-fade-in-up">
 
-        {/* Executive Summary */}
-        <div className="glass bg-[#141420]/90 rounded-2xl border-t-4 border-t-[#7c3aed] p-8 shadow-2xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 p-8 opacity-20 text-8xl pointer-events-none">✨</div>
-          <h2 className="text-2xl font-bold mb-6 text-white">Resumen Ejecutivo</h2>
+        {/* ═══════════════ RESUMEN EJECUTIVO EXPANDIDO ═══════════════ */}
+        <div className="card p-8 bg-bg-card border border-border shadow-sm">
+          <h2 className="text-xl font-bold text-text-primary mb-4 flex items-center gap-2">📋 Resumen Ejecutivo</h2>
+          <p className="text-text-secondary text-sm leading-relaxed mb-6">{result.resumen_ejecutivo}</p>
           
-          <div className="flex flex-col md:flex-row gap-8 items-start md:items-center justify-between">
-            <p className="text-lg text-[#f0f0f5] leading-relaxed max-w-3xl">
-              {result.resumen_ejecutivo}
-            </p>
-            
-            <div className="flex gap-6 items-center shrink-0">
-              <div className="text-center">
-                <div className="text-sm text-[#8888a0] mb-2 uppercase tracking-wider font-bold">Sentimiento</div>
-                <div className={`px-4 py-2 rounded-xl border text-lg font-bold ${
-                  result.sentiment_global === 'Positivo' ? 'bg-green-500/20 text-green-400 border-green-500/30' :
-                  result.sentiment_global === 'Negativo' ? 'bg-red-500/20 text-red-400 border-red-500/30' :
-                  result.sentiment_global === 'Mixto' ? 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30' :
-                  'bg-gray-500/20 text-gray-400 border-gray-500/30'
-                }`}>
-                  {result.sentiment_global}
-                </div>
+          {result.resumen_expandido && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+              <div className="p-4 bg-green-50 border border-green-200 rounded-xl">
+                <h4 className="text-sm font-bold text-success mb-2">🔍 Hallazgos Clave</h4>
+                <ul className="space-y-1.5">
+                  {result.resumen_expandido.hallazgos_clave.map((h, i) => (
+                    <li key={i} className="text-xs text-text-secondary flex gap-2"><span className="text-success">•</span>{h}</li>
+                  ))}
+                </ul>
               </div>
-              
-              <div className="text-center">
-                <div className="text-sm text-[#8888a0] mb-2 uppercase tracking-wider font-bold">NPS Estimado</div>
-                <div className={`text-4xl font-mono font-bold ${
-                  result.nps_estimado >= 50 ? 'text-green-400' : 
-                  result.nps_estimado > 0 ? 'text-yellow-400' : 'text-red-400'
-                }`}>
-                  {result.nps_estimado > 0 ? `+${result.nps_estimado}` : result.nps_estimado}
-                </div>
+              <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl">
+                <h4 className="text-sm font-bold text-accent-blue mb-2">🚀 Oportunidades</h4>
+                <ul className="space-y-1.5">
+                  {result.resumen_expandido.oportunidades.map((o, i) => (
+                    <li key={i} className="text-xs text-text-secondary flex gap-2"><span className="text-accent-blue">•</span>{o}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="p-4 bg-red-50 border border-red-200 rounded-xl">
+                <h4 className="text-sm font-bold text-danger mb-2">⚠️ Riesgos Identificados</h4>
+                <ul className="space-y-1.5">
+                  {result.resumen_expandido.riesgos.map((r, i) => (
+                    <li key={i} className="text-xs text-text-secondary flex gap-2"><span className="text-danger">•</span>{r}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="p-4 bg-accent-soft border border-amber-200 rounded-xl">
+                <h4 className="text-sm font-bold text-accent-primary mb-2">🎯 Recomendación Estratégica</h4>
+                <p className="text-xs text-text-secondary leading-relaxed">{result.resumen_expandido.recomendacion_estrategica}</p>
               </div>
             </div>
+          )}
+        </div>
+
+        {/* ═══════════════ MÉTRICAS CORE + RADAR ═══════════════ */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Left: KPI Cards */}
+          <div className="lg:col-span-2 grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="card p-5 bg-bg-card border border-border flex flex-col items-center justify-center shadow-sm">
+              <h3 className="text-text-secondary text-xs font-semibold mb-2 text-center">NPS Estimado</h3>
+              <div className={`text-3xl font-extrabold font-mono ${result.nps_estimado >= 50 ? 'text-success' : result.nps_estimado > 0 ? 'text-warning' : 'text-danger'}`}>
+                {result.nps_estimado > 0 ? `+${result.nps_estimado}` : result.nps_estimado}
+              </div>
+              <span className="text-[10px] text-text-secondary mt-1">Escala -100 a +100</span>
+            </div>
+            <div className="card p-5 bg-bg-card border border-border flex flex-col items-center justify-center shadow-sm">
+              <h3 className="text-text-secondary text-xs font-semibold mb-2 text-center">Calificación</h3>
+              <div className="text-3xl font-extrabold font-mono text-accent-primary">{result.calificacion_promedio?.toFixed(1) || '—'}★</div>
+              <span className="text-[10px] text-text-secondary mt-1">Promedio de estrellas</span>
+            </div>
+            <div className="card p-5 bg-bg-card border border-border flex flex-col items-center justify-center shadow-sm">
+              <h3 className="text-text-secondary text-xs font-semibold mb-2 text-center">Sentimiento</h3>
+              <div className={`text-2xl font-extrabold font-mono ${(result.puntuacion_sentimiento || 0) >= 0 ? 'text-success' : 'text-danger'}`}>
+                {(result.puntuacion_sentimiento || 0) > 0 ? '+' : ''}{result.puntuacion_sentimiento || 0}
+              </div>
+              <span className="text-[10px] text-text-secondary mt-1">Índice -100 a +100</span>
+            </div>
+            <div className="card p-5 bg-bg-card border border-border flex flex-col items-center justify-center shadow-sm">
+              <h3 className="text-text-secondary text-xs font-semibold mb-2 text-center">Total Reseñas</h3>
+              <div className="text-3xl font-extrabold font-mono text-text-primary">{result.total_reseñas}</div>
+              <span className="text-[10px] text-text-secondary mt-1">Analizadas</span>
+            </div>
+            {/* Gauges */}
+            {renderGauge('Satisfacción', result.scores.satisfaccion)}
+            {renderGauge('Calidad', result.scores.calidad_producto)}
+            {renderGauge('Logística', result.scores.logistica)}
+            {renderGauge('Atención', result.scores.atencion_cliente)}
+          </div>
+
+          {/* Right: Radar Chart */}
+          <div className="card p-6 bg-bg-card border border-border shadow-sm flex flex-col items-center">
+            <h3 className="text-sm font-bold text-text-primary mb-4">Perfil de Rendimiento</h3>
+            <ResponsiveContainer width="100%" height={220}>
+              <RadarChart data={scoresRadar}>
+                <PolarGrid stroke="var(--color-border)" />
+                <PolarAngleAxis dataKey="subject" tick={{ fontSize: 11, fill: 'var(--color-text-secondary)' }} />
+                <PolarRadiusAxis domain={[0, 10]} tick={{ fontSize: 10 }} />
+                <Radar name="Score" dataKey="A" stroke="#D97706" fill="#D97706" fillOpacity={0.25} strokeWidth={2} />
+              </RadarChart>
+            </ResponsiveContainer>
           </div>
         </div>
 
-        {/* Scores Grid */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {renderGauge('Satisfacción General', result.scores?.satisfaccion || 0, 'text-green-400')}
-          {renderGauge('Calidad del Producto', result.scores?.calidad_producto || 0, 'text-blue-400')}
-          {renderGauge('Logística y Envío', result.scores?.logistica || 0, 'text-yellow-400')}
-          {renderGauge('Atención al Cliente', result.scores?.atencion_cliente || 0, 'text-purple-400')}
-        </div>
-
-        {/* Distribution & NPS Meter */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          <div className="glass bg-[#141420]/80 rounded-2xl p-8 border border-white/5">
-            <h3 className="text-xl font-bold mb-8 text-white">Distribución de Sentimiento</h3>
-            <div className="flex items-center justify-around">
-              <div className="relative w-40 h-40">
-                <div className="absolute inset-0 rounded-full" style={{
-                  background: `conic-gradient(
-                    #22c55e 0% ${((result.distribucion_sentimiento?.positivas || 0) / (result.total_reseñas || 1)) * 100}%, 
-                    #ef4444 ${((result.distribucion_sentimiento?.positivas || 0) / (result.total_reseñas || 1)) * 100}% ${((result.distribucion_sentimiento?.positivas || 0) + (result.distribucion_sentimiento?.negativas || 0)) / (result.total_reseñas || 1) * 100}%, 
-                    #8888a0 ${((result.distribucion_sentimiento?.positivas || 0) + (result.distribucion_sentimiento?.negativas || 0)) / (result.total_reseñas || 1) * 100}% 100%
-                  )`,
-                  maskImage: 'radial-gradient(transparent 60%, black 60%)',
-                  WebkitMaskImage: 'radial-gradient(transparent 60%, black 60%)'
-                }}></div>
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-3xl font-mono font-bold text-white">{result.total_reseñas || 0}</span>
-                  <span className="text-xs text-[#8888a0]">Reseñas</span>
+        {/* ═══════════════ HISTOGRAMA ESTRELLAS + PIE SENTIMIENTO + VERIFICADAS ═══════════════ */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {/* Histograma de Estrellas */}
+          <div className="card p-6 bg-bg-card border border-border shadow-sm">
+            <h3 className="text-sm font-bold text-text-primary mb-4">Distribución de Calificaciones</h3>
+            <div className="space-y-2.5">
+              {starData.map(s => (
+                <div key={s.star} className="flex items-center gap-3">
+                  <span className="text-xs font-mono w-6 text-text-secondary">{s.star}</span>
+                  <div className="flex-1 bg-bg-secondary h-5 rounded-full overflow-hidden relative">
+                    <div className="h-full bg-amber-400 rounded-full transition-all duration-700" style={{ width: `${s.pct}%` }} />
+                  </div>
+                  <span className="text-xs font-mono w-10 text-right text-text-secondary">{s.pct}%</span>
+                  <span className="text-[10px] font-mono w-8 text-right text-text-muted">({s.count})</span>
                 </div>
-              </div>
-              <div className="space-y-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-4 h-4 rounded-full bg-green-500"></div>
-                  <span className="text-[#f0f0f5]">Positivas</span>
-                  <span className="font-mono text-[#8888a0] ml-auto">{result.distribucion_sentimiento?.positivas || 0}</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="w-4 h-4 rounded-full bg-red-500"></div>
-                  <span className="text-[#f0f0f5]">Negativas</span>
-                  <span className="font-mono text-[#8888a0] ml-auto">{result.distribucion_sentimiento?.negativas || 0}</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="w-4 h-4 rounded-full bg-[#8888a0]"></div>
-                  <span className="text-[#f0f0f5]">Neutras</span>
-                  <span className="font-mono text-[#8888a0] ml-auto">{result.distribucion_sentimiento?.neutras || 0}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="glass bg-[#141420]/80 rounded-2xl p-8 border border-white/5 flex flex-col justify-center">
-            <h3 className="text-xl font-bold mb-8 text-white">Medidor NPS</h3>
-            <div className="relative pt-8 pb-4">
-              <div className="h-4 w-full bg-gradient-to-r from-red-500 via-yellow-500 to-green-500 rounded-full relative">
-                {/* Marker */}
-                <div 
-                  className="absolute top-1/2 -translate-y-1/2 w-6 h-10 bg-white border-2 border-[#141420] rounded shadow-lg transform -translate-x-1/2 transition-all duration-1000"
-                  style={{ left: `${((result.nps_estimado || 0) + 100) / 2}%` }}
-                ></div>
-              </div>
-              <div className="flex justify-between text-xs text-[#8888a0] mt-4 font-mono">
-                <span>-100</span>
-                <span>0</span>
-                <span>+100</span>
-              </div>
-            </div>
-            <p className="text-center text-[#8888a0] mt-4 text-sm">
-              Score calculado basado en el tono real de las reseñas.
-            </p>
-          </div>
-        </div>
-
-        {/* Strengths and Weaknesses */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          <div className="glass bg-[#141420]/80 rounded-2xl p-8 border border-white/5 relative overflow-hidden">
-            <div className="absolute top-0 left-0 w-1 h-full bg-green-500"></div>
-            <h3 className="text-xl font-bold mb-6 text-white flex items-center gap-2">
-              <span>✅</span> Puntos Fuertes
-            </h3>
-            <ul className="space-y-4">
-              {(result.puntos_fuertes || []).map((punto, i) => (
-                <li key={i} className="flex gap-3 text-[#f0f0f5] bg-white/5 p-4 rounded-xl border border-white/5">
-                  <span className="text-green-400 shrink-0">✓</span>
-                  <span>{punto}</span>
-                </li>
               ))}
-            </ul>
+            </div>
           </div>
-          
-          <div className="glass bg-[#141420]/80 rounded-2xl p-8 border border-white/5 relative overflow-hidden">
-            <div className="absolute top-0 left-0 w-1 h-full bg-red-500"></div>
-            <h3 className="text-xl font-bold mb-6 text-white flex items-center gap-2">
-              <span>❌</span> Puntos Críticos
-            </h3>
-            <ul className="space-y-4">
-              {(result.puntos_criticos || []).map((punto, i) => (
-                <li key={i} className="flex gap-3 text-[#f0f0f5] bg-white/5 p-4 rounded-xl border border-white/5">
-                  <span className="text-red-400 shrink-0">✗</span>
-                  <span>{punto}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
 
-        {/* Time Trend Chart */}
-        {result.tendencia_tiempo && (
-          <div className="glass bg-[#141420]/80 rounded-2xl p-8 border border-white/5">
-            <h3 className="text-xl font-bold mb-6 text-white flex items-center gap-2">
-              <span>📈</span> Tendencia en el Tiempo
-            </h3>
-            <div className="h-[300px] w-full mt-4">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={result.tendencia_tiempo} margin={{ top: 5, right: 30, left: -20, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#ffffff10" />
-                  <XAxis dataKey="fecha" stroke="#8888a0" tick={{ fill: '#8888a0' }} />
-                  <YAxis stroke="#8888a0" tick={{ fill: '#8888a0' }} />
-                  <Tooltip 
-                    contentStyle={{ backgroundColor: '#141420', borderColor: '#ffffff20', color: '#fff', borderRadius: '12px' }}
-                    itemStyle={{ color: '#fff' }}
-                  />
-                  <Legend wrapperStyle={{ paddingTop: '20px' }} />
-                  <Line type="monotone" dataKey="positivas" stroke="#22c55e" strokeWidth={3} name="Positivas" activeDot={{ r: 8 }} />
-                  <Line type="monotone" dataKey="negativas" stroke="#ef4444" strokeWidth={3} name="Negativas" activeDot={{ r: 8 }} />
-                </LineChart>
+          {/* Pie de Sentimiento */}
+          <div className="card p-6 bg-bg-card border border-border shadow-sm flex flex-col items-center">
+            <h3 className="text-sm font-bold text-text-primary mb-2">Distribución de Sentimiento</h3>
+            <ResponsiveContainer width="100%" height={180}>
+              <PieChart>
+                <Pie data={sentPieData} cx="50%" cy="50%" innerRadius={45} outerRadius={70} paddingAngle={3} dataKey="value" label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`} labelLine={false}>
+                  {sentPieData.map((entry, idx) => <Cell key={idx} fill={entry.fill} />)}
+                </Pie>
+                <Tooltip />
+              </PieChart>
+            </ResponsiveContainer>
+            <div className="flex gap-4 mt-2">
+              <span className="flex items-center gap-1 text-[10px]"><span className="w-2 h-2 rounded-full bg-success" />Positivas</span>
+              <span className="flex items-center gap-1 text-[10px]"><span className="w-2 h-2 rounded-full bg-danger" />Negativas</span>
+              <span className="flex items-center gap-1 text-[10px]"><span className="w-2 h-2 rounded-full bg-gray-400" />Neutras</span>
+            </div>
+          </div>
+
+          {/* Compras Verificadas */}
+          {verifiedData.length > 0 && (
+            <div className="card p-6 bg-bg-card border border-border shadow-sm flex flex-col items-center">
+              <h3 className="text-sm font-bold text-text-primary mb-2">Compras Verificadas</h3>
+              <ResponsiveContainer width="100%" height={180}>
+                <PieChart>
+                  <Pie data={verifiedData} cx="50%" cy="50%" innerRadius={45} outerRadius={70} paddingAngle={3} dataKey="value" label={({ name, percent }) => `${(percent * 100).toFixed(0)}%`} labelLine={false}>
+                    {verifiedData.map((entry, idx) => <Cell key={idx} fill={entry.fill} />)}
+                  </Pie>
+                  <Tooltip />
+                </PieChart>
               </ResponsiveContainer>
+              <div className="flex gap-4 mt-2">
+                <span className="flex items-center gap-1 text-[10px]"><span className="w-2 h-2 rounded-full bg-success" />Verificadas</span>
+                <span className="flex items-center gap-1 text-[10px]"><span className="w-2 h-2 rounded-full bg-warning" />No Verificadas</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ═══════════════ ABSA: SENTIMIENTO POR ASPECTO (Barras Acumuladas) ═══════════════ */}
+        {result.aspectos_absa && result.aspectos_absa.length > 0 && (
+          <div className="card p-6 bg-bg-card border border-border shadow-sm">
+            <h2 className="text-lg font-bold text-text-primary mb-1">Sentimiento por Aspecto (ABSA)</h2>
+            <p className="text-xs text-text-secondary mb-5">Análisis granular de la polaridad de cada atributo del producto detectado por IA.</p>
+            <div className="space-y-4">
+              {result.aspectos_absa.map((asp, i) => (
+                <div key={i} className="space-y-1.5">
+                  <div className="flex justify-between items-center">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-text-primary">{asp.aspecto}</span>
+                      <span className="text-[10px] text-text-muted font-mono">{asp.menciones} menciones</span>
+                    </div>
+                    <div className="flex gap-1.5 flex-wrap">
+                      {asp.modificadores?.slice(0, 4).map((mod, j) => (
+                        <span key={j} className="text-[10px] px-1.5 py-0.5 bg-bg-secondary rounded text-text-secondary italic">"{mod}"</span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex h-6 rounded-lg overflow-hidden border border-border">
+                    <div className="bg-success/80 h-full flex items-center justify-center" style={{ width: `${asp.porcentaje_positivo}%` }}>
+                      {asp.porcentaje_positivo > 12 && <span className="text-[10px] text-white font-bold">{asp.porcentaje_positivo}%</span>}
+                    </div>
+                    <div className="bg-gray-300/80 h-full flex items-center justify-center" style={{ width: `${asp.porcentaje_neutro}%` }}>
+                      {asp.porcentaje_neutro > 12 && <span className="text-[10px] text-gray-700 font-bold">{asp.porcentaje_neutro}%</span>}
+                    </div>
+                    <div className="bg-danger/80 h-full flex items-center justify-center" style={{ width: `${asp.porcentaje_negativo}%` }}>
+                      {asp.porcentaje_negativo > 12 && <span className="text-[10px] text-white font-bold">{asp.porcentaje_negativo}%</span>}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-4 mt-4 pt-3 border-t border-border">
+              <span className="flex items-center gap-1.5 text-xs"><span className="w-3 h-3 rounded bg-success/80" />Positivo</span>
+              <span className="flex items-center gap-1.5 text-xs"><span className="w-3 h-3 rounded bg-gray-300/80" />Neutro</span>
+              <span className="flex items-center gap-1.5 text-xs"><span className="w-3 h-3 rounded bg-danger/80" />Negativo</span>
             </div>
           </div>
         )}
 
-        {/* Actions List */}
-        <div className="glass bg-[#141420]/80 rounded-2xl p-8 border border-white/5">
-          <h3 className="text-xl font-bold mb-6 text-white flex items-center gap-2">
-            <span>🎯</span> Acciones Recomendadas
-          </h3>
+        {/* ═══════════════ NUBE DE PALABRAS + TEMAS ═══════════════ */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Word Cloud */}
+          <div className="card p-6 bg-bg-card border border-border shadow-sm">
+            <h2 className="text-lg font-bold text-text-primary mb-1">Nube de Palabras</h2>
+            <p className="text-xs text-text-secondary mb-4">Tamaño = frecuencia · Color = sentimiento</p>
+            <div className="flex flex-wrap gap-2 justify-center items-center min-h-[140px] p-4 bg-bg-primary rounded-xl border border-border">
+              {result.palabras_clave.map((kw, i) => {
+                const maxFreq = Math.max(...result.palabras_clave.map(k => k.frecuencia), 1);
+                const sizeRatio = kw.frecuencia / maxFreq;
+                const fontSize = Math.max(12, Math.min(36, 12 + sizeRatio * 24));
+                const color = kw.tipo === 'positiva' ? '#16A34A' : kw.tipo === 'negativa' ? '#DC2626' : '#6B7280';
+                const opacity = 0.6 + sizeRatio * 0.4;
+                return (
+                  <span
+                    key={i}
+                    className="font-bold transition-transform hover:scale-110 cursor-default"
+                    style={{ fontSize: `${fontSize}px`, color, opacity }}
+                    title={`${kw.palabra}: ${kw.frecuencia} menciones (${kw.tipo})`}
+                  >
+                    {kw.palabra}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Temas Principales */}
+          <div className="card p-6 bg-bg-card border border-border shadow-sm space-y-4">
+            <h2 className="text-lg font-bold text-text-primary">Temas Principales</h2>
+            <div className="space-y-3">
+              {result.temas_principales.map((theme, i) => (
+                <div key={i} className="space-y-1">
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="font-semibold text-text-primary">{theme.tema}</span>
+                    <div className="flex items-center gap-2">
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${theme.sentimiento === 'Positivo' ? 'bg-green-50 text-success' : theme.sentimiento === 'Negativo' ? 'bg-red-50 text-danger' : 'bg-yellow-50 text-warning'}`}>{theme.sentimiento}</span>
+                      <span className="text-xs text-text-secondary font-mono">{theme.menciones}</span>
+                    </div>
+                  </div>
+                  <div className="w-full bg-bg-secondary h-2 rounded-full overflow-hidden">
+                    <div className={`h-full rounded-full ${theme.sentimiento === 'Positivo' ? 'bg-success' : theme.sentimiento === 'Negativo' ? 'bg-danger' : 'bg-warning'}`} style={{ width: `${Math.min(100, (theme.menciones / result.total_reseñas) * 100)}%` }} />
+                  </div>
+                  <p className="text-[11px] text-text-secondary">{theme.descripcion}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* ═══════════════ MAPA DE CALOR DE SENTIMIENTO ═══════════════ */}
+        {heatmapCategories.length > 0 && heatmapAspects.length > 0 && (
+          <div className="card p-6 bg-bg-card border border-border shadow-sm">
+            <h2 className="text-lg font-bold text-text-primary mb-1">Mapa de Calor de Sentimiento</h2>
+            <p className="text-xs text-text-secondary mb-5">Cruce entre categorías y aspectos del cliente. Verde = positivo · Rojo = negativo.</p>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse">
+                <thead>
+                  <tr>
+                    <th className="p-2 text-xs font-semibold text-text-secondary text-left bg-bg-secondary rounded-tl-lg" />
+                    {heatmapAspects.map(asp => (
+                      <th key={asp} className="p-2 text-xs font-semibold text-text-secondary text-center bg-bg-secondary">{asp}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {heatmapCategories.map((cat, ci) => (
+                    <tr key={cat}>
+                      <td className="p-2 text-xs font-semibold text-text-primary bg-bg-secondary whitespace-nowrap">{cat}</td>
+                      {heatmapAspects.map(asp => {
+                        const val = getHeatVal(cat, asp);
+                        return (
+                          <td key={asp} className="p-1.5 text-center">
+                            <div
+                              className="w-full h-10 rounded-lg flex items-center justify-center text-xs font-bold transition-all hover:scale-105 cursor-default"
+                              style={{ backgroundColor: heatColor(val), color: Math.abs(val) > 40 ? 'white' : '#1A1A2E' }}
+                              title={`${cat} × ${asp}: ${val > 0 ? '+' : ''}${val}`}
+                            >
+                              {val > 0 ? '+' : ''}{val}
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex items-center gap-2 mt-3 justify-center">
+              <span className="text-[10px] text-text-secondary">Negativo</span>
+              <div className="flex h-3 rounded overflow-hidden w-40">
+                <div className="flex-1 bg-danger" /><div className="flex-1 bg-amber-400" /><div className="flex-1 bg-amber-200" /><div className="flex-1 bg-green-200" /><div className="flex-1 bg-green-400" /><div className="flex-1 bg-success" />
+              </div>
+              <span className="text-[10px] text-text-secondary">Positivo</span>
+            </div>
+          </div>
+        )}
+
+        {/* ═══════════════ GRÁFICO DE BURBUJAS: FRECUENCIA VS SEVERIDAD ═══════════════ */}
+        {bubbleData.length > 0 && (
+          <div className="card p-6 bg-bg-card border border-border shadow-sm">
+            <h2 className="text-lg font-bold text-text-primary mb-1">Análisis de Causa Raíz (Frecuencia vs. Severidad)</h2>
+            <p className="text-xs text-text-secondary mb-5">Eje X = frecuencia de mención · Eje Y = severidad del problema · Tamaño = impacto en costes</p>
+            <ResponsiveContainer width="100%" height={300}>
+              <ScatterChart margin={{ top: 20, right: 30, bottom: 10, left: 10 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+                <XAxis type="number" dataKey="x" name="Frecuencia" stroke="var(--color-text-secondary)" fontSize={11} label={{ value: 'Frecuencia', position: 'bottom', fontSize: 11 }} />
+                <YAxis type="number" dataKey="y" name="Severidad" stroke="var(--color-text-secondary)" fontSize={11} label={{ value: 'Severidad', angle: -90, position: 'insideLeft', fontSize: 11 }} />
+                <ZAxis type="number" dataKey="z" range={[200, 1200]} name="Impacto Coste" />
+                <Tooltip cursor={{ strokeDasharray: '3 3' }} content={({ payload }) => {
+                  if (!payload?.length) return null;
+                  const d = payload[0].payload;
+                  return (
+                    <div className="bg-bg-card border border-border p-3 rounded-xl shadow-md text-xs">
+                      <p className="font-bold text-text-primary mb-1">{d.name}</p>
+                      <p className="text-text-secondary">Frecuencia: {d.x} menciones</p>
+                      <p className="text-text-secondary">Severidad: {d.y}/100</p>
+                      <p className="text-text-secondary">Impacto coste: {d.z}/100</p>
+                    </div>
+                  );
+                }} />
+                <Scatter data={bubbleData} fill="#DC2626" fillOpacity={0.6} stroke="#DC2626" strokeWidth={1} />
+              </ScatterChart>
+            </ResponsiveContainer>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {(result.frecuencia_severidad || []).map((fs, i) => (
+                <span key={i} className="text-[10px] px-2 py-1 bg-red-50 text-danger border border-red-200 rounded-lg font-medium">{fs.problema}</span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ═══════════════ CLUSTERS TEMÁTICOS ═══════════════ */}
+        {result.clusters_tematicos && result.clusters_tematicos.length > 0 && (
+          <div className="card p-6 bg-bg-card border border-border shadow-sm">
+            <h2 className="text-lg font-bold text-text-primary mb-4">Clusters Temáticos Detectados por IA</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {result.clusters_tematicos.map((cl, i) => (
+                <div key={i} className={`p-4 rounded-xl border ${cl.sentimiento_promedio >= 0 ? 'bg-green-50/50 border-green-200' : 'bg-red-50/50 border-red-200'}`}>
+                  <div className="flex justify-between items-start mb-2">
+                    <h4 className="text-sm font-bold text-text-primary">{cl.nombre}</h4>
+                    <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${cl.sentimiento_promedio >= 0 ? 'bg-green-100 text-success' : 'bg-red-100 text-danger'}`}>
+                      {cl.sentimiento_promedio > 0 ? '+' : ''}{cl.sentimiento_promedio}
+                    </span>
+                  </div>
+                  <p className="text-xs text-text-secondary mb-2">{cl.descripcion}</p>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] text-text-muted">{cl.reseñas_asociadas} reseñas</span>
+                    <div className="flex gap-1">
+                      {cl.aspectos_relacionados.map((ar, j) => (
+                        <span key={j} className="text-[9px] px-1.5 py-0.5 bg-bg-secondary rounded text-text-secondary">{ar}</span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ═══════════════ FORTALEZAS Y PUNTOS CRÍTICOS ═══════════════ */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="card p-6 bg-bg-card border border-border shadow-sm space-y-4">
+            <h2 className="text-lg font-bold text-text-primary border-b border-border pb-2 flex items-center gap-2">
+              <span className="text-success text-xl">✓</span> Puntos Fuertes
+            </h2>
+            <ul className="space-y-2.5">
+              {result.puntos_fuertes.map((pt, i) => (
+                <li key={i} className="flex gap-3 text-sm text-text-secondary"><span className="text-success font-bold">✦</span><span>{pt}</span></li>
+              ))}
+            </ul>
+          </div>
+          <div className="card p-6 bg-bg-card border border-border shadow-sm space-y-4">
+            <h2 className="text-lg font-bold text-text-primary border-b border-border pb-2 flex items-center gap-2">
+              <span className="text-danger text-xl">⚠️</span> Puntos Críticos
+            </h2>
+            <ul className="space-y-2.5">
+              {result.puntos_criticos.map((pt, i) => (
+                <li key={i} className="flex gap-3 text-sm text-text-secondary"><span className="text-danger font-bold">✦</span><span>{pt}</span></li>
+              ))}
+            </ul>
+          </div>
+        </div>
+
+        {/* ═══════════════ PLAN DE ACCIÓN ═══════════════ */}
+        <div className="card p-6 bg-bg-card border border-border shadow-sm">
+          <h2 className="text-lg font-bold text-text-primary mb-4">Plan de Acción Priorizado</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-bg-secondary text-text-secondary text-xs font-semibold uppercase tracking-wider">
+                  <th className="p-3 rounded-l-lg">Prioridad</th>
+                  <th className="p-3">Acción Recomendada</th>
+                  <th className="p-3 rounded-r-lg">Impacto Estimado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border text-sm">
+                {result.acciones_recomendadas.map((act, i) => (
+                  <tr key={i} className="hover:bg-bg-hover transition">
+                    <td className="p-3">
+                      <span className={`px-2 py-0.5 rounded text-xs font-bold ${act.prioridad === 'Alta' ? 'bg-red-50 text-danger' : act.prioridad === 'Media' ? 'bg-yellow-50 text-warning' : 'bg-blue-50 text-accent-blue'}`}>{act.prioridad}</span>
+                    </td>
+                    <td className="p-3 font-medium text-text-primary">{act.accion}</td>
+                    <td className="p-3 text-text-secondary">{act.impacto}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* ═══════════════ TENDENCIA TEMPORAL ═══════════════ */}
+        {result.tendencia_tiempo && result.tendencia_tiempo.length > 0 && (
+          <div className="card p-6 bg-bg-card border border-border shadow-sm">
+            <h2 className="text-lg font-bold text-text-primary mb-4">Tendencia Temporal de Sentimiento</h2>
+            <ResponsiveContainer width="100%" height={280}>
+              <LineChart data={result.tendencia_tiempo} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+                <XAxis dataKey="fecha" stroke="var(--color-text-secondary)" fontSize={11} />
+                <YAxis stroke="var(--color-text-secondary)" fontSize={11} />
+                <Tooltip />
+                <Legend />
+                <Line type="monotone" dataKey="positivas" stroke="#16A34A" strokeWidth={2.5} dot={{ r: 4 }} name="Positivas" />
+                <Line type="monotone" dataKey="negativas" stroke="#DC2626" strokeWidth={2.5} dot={{ r: 4 }} name="Negativas" />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+        {/* ═══════════════ RESEÑAS ANALIZADAS (CRUNCH RAW DATA) ═══════════════ */}
+        {result.rawReviews && result.rawReviews.length > 0 && (
+          <div className="card p-6 bg-bg-card border border-border shadow-sm mt-6">
+            <h2 className="text-lg font-bold text-text-primary mb-2 border-b border-border pb-2">Muestra de Reseñas Analizadas</h2>
+            <p className="text-xs text-text-secondary mb-4">Estas son las reseñas textuales de los clientes que se le pasaron a la Inteligencia Artificial para generar este reporte.</p>
+            <div className="space-y-4 max-h-[600px] overflow-y-auto pr-2 custom-scrollbar">
+              {result.rawReviews.map((r, i) => (
+                <div key={i} className="p-4 bg-bg-secondary rounded-xl border border-border hover:border-accent-primary/50 transition-colors">
+                  <div className="flex justify-between items-start mb-2">
+                    <span className="text-sm font-bold text-text-primary">{r.product}</span>
+                    {r.rating > 0 && (
+                      <span className="text-xs font-mono font-bold bg-amber-50 text-amber-600 border border-amber-200 px-2 py-0.5 rounded-full">
+                        {r.rating} ★
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm text-text-secondary italic">"{r.text}"</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const hasResults = Object.keys(results).length > 0;
+
+  if (hasResults) {
+    // ================= VIEW RESULTS MODE =================
+    const activeResult = results[activeResultTab];
+    const isMultiProduct = Object.keys(results).length > 1;
+
+    return (
+      <div className="max-w-6xl mx-auto space-y-8 animate-fade-in-up">
+        {/* Actions bar */}
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div>
+            <h1 className="text-3xl font-bold text-text-primary">Resultados del Análisis</h1>
+            <p className="text-sm text-text-secondary">
+              Visualización y plan estratégico detallado.
+            </p>
+          </div>
+          <div className="flex gap-3">
+            {activeResult?.recordId && (
+              <Link
+                href={`/product/${getAnalysisById(activeResult.recordId)?.product_id || 'prod'}`}
+                className="px-4 py-2.5 bg-bg-secondary hover:bg-bg-hover border border-border text-text-primary font-medium rounded-xl transition text-sm flex items-center gap-1.5"
+              >
+                📈 Ver en Catálogo
+              </Link>
+            )}
+            <button
+              onClick={() => {
+                setResults({});
+                setAnalysisProgress({});
+                setError('');
+              }}
+              className="px-4 py-2.5 bg-accent-primary hover:bg-accent-hover text-white font-semibold rounded-xl transition text-sm shadow-sm"
+            >
+              🔬 Analizar de nuevo
+            </button>
+          </div>
+        </div>
+
+        {/* Catalog selector for multiple products */}
+        {isMultiProduct && (
+          <div className="mb-8">
+            <h2 className="text-xl font-bold text-text-primary mb-4">Catálogo Analizado</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+              {Object.keys(results).map((name) => {
+                const prodInfo = storeProducts.find(p => p.title === name);
+                const isActive = activeResultTab === name;
+                return (
+                  <div
+                    key={name}
+                    onClick={() => setActiveResultTab(name)}
+                    className={`p-3 rounded-2xl border cursor-pointer transition-all flex flex-col bg-bg-primary ${
+                      isActive
+                        ? 'border-accent-primary ring-2 ring-accent-primary/20 shadow-md'
+                        : 'border-border hover:border-border-hover hover:shadow-sm'
+                    }`}
+                  >
+                    {prodInfo?.thumbnail ? (
+                      <div className="aspect-square rounded-xl bg-white mb-3 overflow-hidden border border-border">
+                        <img src={prodInfo.thumbnail} alt={name} className="w-full h-full object-contain p-2" />
+                      </div>
+                    ) : (
+                      <div className="aspect-square rounded-xl bg-bg-secondary mb-3 flex items-center justify-center border border-border">
+                        <span className="text-3xl">📦</span>
+                      </div>
+                    )}
+                    <h3 className="text-xs font-bold text-text-primary line-clamp-2 mb-1" title={name}>{name}</h3>
+                    <div className="mt-auto flex items-center justify-between">
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                        results[name].nps_estimado > 20 ? 'bg-green-100 text-green-700' :
+                        results[name].nps_estimado < -10 ? 'bg-red-100 text-red-700' :
+                        'bg-yellow-100 text-yellow-700'
+                      }`}>
+                        NPS: {results[name].nps_estimado > 0 ? `+${results[name].nps_estimado}` : results[name].nps_estimado}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Render specific product dashboard */}
+        {activeResult ? (
+          <div className="space-y-6">
+            {/* ═══════ PRODUCT HEADER CARD ═══════ */}
+            {isMultiProduct && (() => {
+              const prodInfo = storeProducts.find(p => p.title === activeResultTab);
+              const reviewCount = storeReviews.filter(r => r.productName === activeResultTab).length;
+              const r = activeResult;
+              return (
+                <div className="card p-6 bg-bg-card border border-border shadow-sm">
+                  <div className="flex flex-col sm:flex-row gap-6">
+                    {/* Product Image */}
+                    <div className="w-28 h-28 shrink-0 rounded-2xl bg-white border border-border overflow-hidden flex items-center justify-center">
+                      {prodInfo?.thumbnail ? (
+                        <img src={prodInfo.thumbnail} alt={activeResultTab} className="w-full h-full object-contain p-2" />
+                      ) : (
+                        <span className="text-5xl">📦</span>
+                      )}
+                    </div>
+
+                    {/* Product Info */}
+                    <div className="flex-1 min-w-0">
+                      <h2 className="text-xl font-bold text-text-primary mb-1 line-clamp-2">{activeResultTab}</h2>
+                      <div className="flex flex-wrap gap-3 text-xs text-text-secondary mb-3">
+                        {prodInfo?.price && <span className="font-semibold text-accent-primary text-sm">${prodInfo.price.toLocaleString()}</span>}
+                        {prodInfo?.category && <span className="px-2 py-0.5 bg-bg-secondary rounded-full">{prodInfo.category}</span>}
+                        <span className="px-2 py-0.5 bg-bg-secondary rounded-full">{reviewCount} reseñas analizadas</span>
+                      </div>
+
+                      {/* Quick Health Indicators */}
+                      <div className="flex flex-wrap gap-3">
+                        <div className={`px-3 py-1.5 rounded-xl text-xs font-bold ${r.nps_estimado >= 50 ? 'bg-green-100 text-green-700' : r.nps_estimado > 0 ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'}`}>
+                          NPS: {r.nps_estimado > 0 ? '+' : ''}{r.nps_estimado}
+                        </div>
+                        <div className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-700">
+                          {r.calificacion_promedio?.toFixed(1) || '—'}★ Promedio
+                        </div>
+                        <div className={`px-3 py-1.5 rounded-xl text-xs font-bold ${(r.puntuacion_sentimiento || 0) >= 0 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                          Sentimiento: {(r.puntuacion_sentimiento || 0) > 0 ? '+' : ''}{r.puntuacion_sentimiento || 0}
+                        </div>
+                        <div className={`px-3 py-1.5 rounded-xl text-xs font-bold ${r.distribucion_sentimiento.positivas > r.distribucion_sentimiento.negativas ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                          {r.distribucion_sentimiento.positivas}% Positivo
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* ═══════ FULL PRODUCT DASHBOARD ═══════ */}
+            {renderDashboardResult(activeResult)}
+          </div>
+        ) : (
+          <div className="p-12 text-center text-text-secondary">Selecciona un producto del catálogo para visualizar su análisis detallado.</div>
+        )}
+
+        {/* ═══════════════════════════════════════════════════════════ */}
+        {/* ═══════ SECCIÓN: ANÁLISIS INDIVIDUAL DE CADA PRODUCTO ═══════ */}
+        {/* ═══════════════════════════════════════════════════════════ */}
+        {isMultiProduct && (
+          <div className="mt-12 pt-8 border-t-2 border-border space-y-6">
+            <div className="text-center mb-8">
+              <h2 className="text-2xl font-bold text-text-primary">📊 Análisis Individual por Producto</h2>
+              <p className="text-sm text-text-secondary mt-1">Reporte completo de cada producto analizado en la tienda</p>
+            </div>
+
+            {Object.entries(results).map(([productName, productResult], idx) => {
+              const prodInfo = storeProducts.find(p => p.title === productName);
+              const reviewCount = storeReviews.filter(r => r.productName === productName).length;
+              return (
+                <details key={productName} className="group" open={idx === 0}>
+                  <summary className="cursor-pointer list-none">
+                    <div className="card p-5 bg-bg-card border border-border shadow-sm hover:shadow-md transition-all group-open:rounded-b-none group-open:border-b-0">
+                      <div className="flex items-center gap-4">
+                        {/* Thumbnail */}
+                        <div className="w-16 h-16 shrink-0 rounded-xl bg-white border border-border overflow-hidden flex items-center justify-center">
+                          {prodInfo?.thumbnail ? (
+                            <img src={prodInfo.thumbnail} alt={productName} className="w-full h-full object-contain p-1" />
+                          ) : (
+                            <span className="text-2xl">📦</span>
+                          )}
+                        </div>
+
+                        {/* Product Name & Badges */}
+                        <div className="flex-1 min-w-0">
+                          <h3 className="text-base font-bold text-text-primary line-clamp-1">{productName}</h3>
+                          <div className="flex flex-wrap gap-2 mt-1.5">
+                            {prodInfo?.price && <span className="text-xs font-semibold text-accent-primary">${prodInfo.price.toLocaleString()}</span>}
+                            <span className="text-[10px] px-2 py-0.5 bg-bg-secondary rounded-full text-text-secondary">{reviewCount} reseñas</span>
+                          </div>
+                        </div>
+
+                        {/* Quick Metrics */}
+                        <div className="hidden sm:flex items-center gap-2">
+                          <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${productResult.nps_estimado >= 50 ? 'bg-green-100 text-green-700' : productResult.nps_estimado > 0 ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'}`}>
+                            NPS: {productResult.nps_estimado > 0 ? '+' : ''}{productResult.nps_estimado}
+                          </span>
+                          <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-100 text-amber-700">
+                            {productResult.calificacion_promedio?.toFixed(1) || '—'}★
+                          </span>
+                          <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${productResult.distribucion_sentimiento.positivas > productResult.distribucion_sentimiento.negativas ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                            {productResult.distribucion_sentimiento.positivas}% 👍
+                          </span>
+                        </div>
+
+                        {/* Expand Arrow */}
+                        <div className="text-text-secondary transition-transform group-open:rotate-180">
+                          <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"/></svg>
+                        </div>
+                      </div>
+                    </div>
+                  </summary>
+
+                  {/* ═══════ EXPANDED: FULL DASHBOARD FOR THIS PRODUCT ═══════ */}
+                  <div className="card p-6 bg-bg-card border border-border border-t-0 rounded-t-none shadow-sm">
+                    {renderDashboardResult(productResult)}
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ================= UPLOAD/CONFIG MODE =================
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-8 animate-fade-in-up">
+      {/* Page Title */}
+      <div>
+        <h1 className="text-3xl font-bold text-text-primary mb-1">Analizar Reseñas</h1>
+        <p className="text-text-secondary">Elige un método de entrada para procesar las reseñas de tus productos o negocios.</p>
+      </div>
+
+      {/* Mode Navigation */}
+      <div className="border-b border-border flex gap-2">
+        <button
+          onClick={() => { setActiveMode('text'); setError(''); }}
+          className={`px-5 py-3 text-sm font-semibold transition-all border-b-2 ${
+            activeMode === 'text' ? 'border-accent-primary text-accent-primary' : 'border-transparent text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          ✍️ Texto Manual
+        </button>
+        <button
+          onClick={() => { setActiveMode('store'); setError(''); }}
+          className={`px-5 py-3 text-sm font-semibold transition-all border-b-2 ${
+            activeMode === 'store' ? 'border-accent-primary text-accent-primary' : 'border-transparent text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          🛍️ Mi Tienda (E-commerce)
+        </button>
+        <button
+          onClick={() => { setActiveMode('json'); setError(''); }}
+          className={`px-5 py-3 text-sm font-semibold transition-all border-b-2 ${
+            activeMode === 'json' ? 'border-accent-primary text-accent-primary' : 'border-transparent text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          📁 Importar JSON
+        </button>
+      </div>
+
+      {error && (
+        <div className="px-4 py-3 bg-red-50 text-danger border border-red-200 rounded-xl text-sm">
+          ⚠️ {error}
+        </div>
+      )}
+
+      {/* Inputs block */}
+      <div className="card p-8 bg-bg-card border border-border shadow-sm space-y-6">
+        
+        {/* 1. MODO TEXTO MANUAL */}
+        {activeMode === 'text' && (
           <div className="space-y-4">
-            {(result.acciones_recomendadas || []).map((accion, i) => (
-              <div key={i} className="bg-white/5 rounded-xl p-5 border border-white/5 flex flex-col md:flex-row gap-4 items-start md:items-center justify-between group hover:bg-white/10 transition">
-                <div className="flex items-start gap-4">
-                  <div className={`shrink-0 px-3 py-1 rounded text-xs font-bold uppercase tracking-wider ${
-                    accion.prioridad === 'Alta' ? 'bg-red-500/20 text-red-400' :
-                    accion.prioridad === 'Media' ? 'bg-yellow-500/20 text-yellow-400' :
-                    'bg-green-500/20 text-green-400'
-                  }`}>
-                    {accion.prioridad}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-semibold text-text-primary mb-1.5">Nombre del Producto / Negocio</label>
+                <input
+                  type="text"
+                  value={manualProductName}
+                  onChange={(e) => setManualProductName(e.target.value)}
+                  placeholder="Ej: Cafetera Premium X"
+                  className="w-full px-4 py-2.5 rounded-xl border border-border bg-bg-primary text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary"
+                />
+              </div>
+              <div className="flex items-end">
+                <p className="text-xs text-text-secondary leading-normal">
+                  * Las reseñas ingresadas se asociarán a este nombre de producto en tu catálogo histórico.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-text-primary mb-1.5 flex justify-between">
+                <span>Reseñas de Clientes</span>
+                <span className="text-xs font-mono text-text-secondary">{detectedReviews} detectadas</span>
+              </label>
+              <textarea
+                value={manualText}
+                onChange={(e) => setManualText(e.target.value)}
+                placeholder="Pega las reseñas aquí. Separa cada reseña presionando dos veces Enter (un espacio en blanco)."
+                rows={10}
+                className="w-full px-4 py-3 rounded-xl border border-border bg-bg-primary text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary font-sans leading-relaxed"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* 2. MODO E-COMMERCE STORE */}
+        {activeMode === 'store' && (
+          <div className="space-y-6">
+            {!storeConnected ? (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-sm font-bold text-text-primary mb-1">Analizar Tienda E-commerce u Oficial</h3>
+                  <p className="text-xs text-text-secondary mb-4">Ingresa la URL de la tienda para extraer sus productos y reseñas (ideal para tiendas en MercadoLibre o ventas al por mayor).</p>
+                </div>
+                
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="sm:col-span-1">
+                    <label className="block text-xs font-semibold text-text-primary mb-1.5">Plataforma</label>
+                    <select
+                      value={storePlatform}
+                      onChange={(e) => setStorePlatform(e.target.value)}
+                      className="w-full px-4 py-2.5 rounded-xl border border-border bg-bg-primary text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary"
+                    >
+                      <option value="shopify">Shopify</option>
+                      <option value="woocommerce">WooCommerce</option>
+                      <option value="mercadolibre">MercadoLibre</option>
+                      <option value="vtex">VTEX</option>
+                      <option value="magento">Magento / Adobe Commerce</option>
+                      <option value="custom">API Personalizada</option>
+                    </select>
                   </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-text-primary mb-1.5">Dominio o URL de la Tienda</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={storeDomain}
+                        onChange={(e) => setStoreDomain(e.target.value)}
+                        placeholder="Ej: mitienda.com o tienda.myshopify.com"
+                        className="flex-1 px-4 py-2.5 rounded-xl border border-border bg-bg-primary text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary"
+                      />
+                      <button
+                        onClick={handleFetchStore}
+                        disabled={storeLoading || !storeDomain.trim()}
+                        className="px-5 py-2.5 bg-accent-primary hover:bg-accent-hover text-white font-semibold rounded-xl text-sm shadow-sm transition disabled:opacity-50"
+                      >
+                        {storeLoading ? 'Extrayendo...' : 'Extraer Datos'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between p-4 bg-green-50/50 border border-green-200 rounded-xl">
+                <div>
+                  <h3 className="text-sm font-bold text-success flex items-center gap-2">
+                    ✅ Datos Extraídos Exitosamente
+                  </h3>
+                  <p className="text-xs text-text-secondary mt-1">
+                    Plataforma: <span className="font-semibold capitalize">{storePlatform}</span> | Dominio: <span className="font-semibold">{storeDomain}</span>
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    setStoreConnected(false);
+                    setStoreProducts([]);
+                    setStoreReviews([]);
+                  }}
+                  className="text-xs font-bold text-danger hover:underline px-3 py-1.5 bg-red-50 hover:bg-red-100 rounded-lg transition"
+                >
+                  Nueva Búsqueda
+                </button>
+              </div>
+            )}
+
+            {storeProducts.length > 0 && (
+              <div className="space-y-4 pt-4 border-t border-border animate-fade-in">
+                <div className="flex gap-4">
+                  <button
+                    onClick={() => setAnalysisScope('store')}
+                    className={`flex-1 p-4 rounded-xl border transition text-center ${analysisScope === 'store' ? 'border-accent-primary bg-accent-soft/10 text-accent-primary font-bold shadow-sm' : 'border-border text-text-secondary hover:border-border-hover hover:bg-bg-secondary'}`}
+                  >
+                    📦 Toda la Tienda
+                  </button>
+                  <button
+                    onClick={() => setAnalysisScope('product')}
+                    className={`flex-1 p-4 rounded-xl border transition text-center ${analysisScope === 'product' ? 'border-accent-primary bg-accent-soft/10 text-accent-primary font-bold shadow-sm' : 'border-border text-text-secondary hover:border-border-hover hover:bg-bg-secondary'}`}
+                  >
+                    🎯 Productos Específicos
+                  </button>
+                </div>
+
+                {analysisScope === 'product' && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-60 overflow-y-auto pr-2">
+                    {storeProducts.map((p) => {
+                      const isSelected = !!selectedStoreProducts[p.id];
+                      return (
+                        <div
+                          key={p.id}
+                          onClick={() => toggleStoreProduct(p.id)}
+                          className={`p-3 rounded-xl border cursor-pointer transition flex items-center gap-3 bg-bg-primary ${
+                            isSelected ? 'border-accent-primary/60 bg-accent-soft/20 shadow-sm' : 'border-border hover:border-border-hover'
+                          }`}
+                        >
+                          <input type="checkbox" checked={isSelected} readOnly className="accent-accent-primary cursor-pointer" />
+                          {p.thumbnail && (
+                            <img src={p.thumbnail} alt={p.title} className="w-10 h-10 object-contain bg-white rounded-lg border border-border" />
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-bold text-text-primary truncate">{p.title}</p>
+                            <p className="text-xs text-text-secondary">${p.price} • {(p as any).reviewCount || 0} reseñas</p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 mt-4 pt-4 border-t border-border">
+                  <label className="text-sm font-semibold text-text-primary">Modo de Análisis:</label>
+                  <select
+                    value={limitMode}
+                    onChange={(e) => setLimitMode(e.target.value as 'test' | 'unlimited')}
+                    className="px-3 py-1.5 rounded-lg border border-border bg-bg-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary"
+                  >
+                    <option value="test">Muestra Representativa (Rápido, ~100 max)</option>
+                    <option value="unlimited">Análisis Completo (Todas las reseñas)</option>
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 3. MODO JSON IMPORT */}
+        {activeMode === 'json' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-semibold text-text-primary mb-1">Nombre de la Variable/Clave del Producto</label>
+                <input
+                  type="text"
+                  value={productKey}
+                  onChange={(e) => setProductKey(e.target.value)}
+                  placeholder="Ej: producto o product_name"
+                  className="w-full px-4 py-2.5 rounded-xl border border-border bg-bg-primary text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary font-mono"
+                />
+              </div>
+              <div className="flex items-end">
+                <p className="text-xs text-text-secondary leading-normal">
+                  * Indícale al sistema qué campo del JSON contiene el nombre del producto para agrupar y analizar por separado cada uno.
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-2">
+              <label className="block text-sm font-semibold text-text-primary mb-2">Subir archivo JSON</label>
+              <div className="border-2 border-dashed border-border hover:border-accent-primary/50 transition rounded-2xl p-8 flex flex-col items-center justify-center bg-bg-primary relative cursor-pointer group">
+                <input
+                  type="file"
+                  accept=".json"
+                  onChange={handleFileUpload}
+                  className="absolute inset-0 opacity-0 cursor-pointer"
+                />
+                <span className="text-4xl mb-2 group-hover:scale-110 transition duration-300">📁</span>
+                <span className="text-sm font-semibold text-text-primary">
+                  {jsonFileName || 'Haz clic para seleccionar o arrastra tu archivo JSON'}
+                </span>
+                <span className="text-xs text-text-secondary mt-1">
+                  Tamaño máximo 10MB. Debe contener una lista de objetos.
+                </span>
+              </div>
+            </div>
+
+            {jsonRawData.length > 0 && (
+              <div className="p-4 bg-green-50/50 border border-green-200 rounded-xl text-sm flex justify-between items-center text-text-primary">
+                <span>🟢 Archivo cargado con éxito. Se detectaron <strong>{jsonRawData.length}</strong> registros de reseñas.</span>
+                <button 
+                  onClick={() => { setJsonRawData([]); setJsonFileName(''); setJsonFile(null); }} 
+                  className="text-xs text-danger font-semibold hover:underline"
+                >
+                  Quitar archivo
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Action / Trigger Analysis button */}
+        <div className="pt-6 border-t border-border flex justify-between items-center">
+          <div className="text-sm text-text-secondary">
+            {activeMode === 'text' && manualText.trim().length > 0 && (
+              <span>Preparado para analizar {detectedReviews} reseñas.</span>
+            )}
+            {activeMode === 'store' && storeProducts.length > 0 && (
+              <span>
+                {analysisScope === 'store' 
+                  ? `Se analizará toda la tienda (${storeReviews.length} reseñas).` 
+                  : `Se analizarán los productos seleccionados.`}
+              </span>
+            )}
+            {activeMode === 'json' && jsonRawData.length > 0 && (
+              <span>Listo para agrupar y analizar {jsonRawData.length} registros.</span>
+            )}
+          </div>
+
+          <button
+            onClick={handleStartAnalysis}
+            disabled={
+              loading || 
+              (activeMode === 'text' && !manualText.trim()) || 
+              (activeMode === 'store' && (storeProducts.length === 0 || (analysisScope === 'product' && !Object.values(selectedStoreProducts).some(Boolean)))) || 
+              (activeMode === 'json' && jsonRawData.length === 0)
+            }
+            className="px-6 py-3 bg-accent-primary hover:bg-accent-hover text-white font-bold rounded-xl text-sm shadow-sm transition disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {loading ? 'Procesando con AI...' : 'Comenzar Análisis'}
+          </button>
+        </div>
+      </div>
+
+      {/* Progress display overlay/card */}
+      {Object.keys(analysisProgress).length > 0 && (
+        <div className="card p-6 bg-bg-card border border-border shadow-sm space-y-4">
+          <h3 className="font-bold text-text-primary text-base flex items-center gap-2">
+            {loading && <span className="w-4 h-4 border-2 border-accent-primary/30 border-t-accent-primary rounded-full animate-spin"></span>}
+            Progreso del Análisis Multi-Producto
+          </h3>
+          <div className="space-y-3">
+            {Object.entries(analysisProgress).map(([name, prog]) => (
+              <div key={name} className="flex justify-between items-center text-sm p-3 bg-bg-primary rounded-xl border border-border">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-xl">📦</span>
                   <div>
-                    <h4 className="text-white font-bold text-lg mb-1">{accion.accion}</h4>
-                    <p className="text-[#8888a0] text-sm">{accion.impacto}</p>
+                    <h4 className="font-bold text-text-primary">{name}</h4>
+                    {prog.reviewCount && (
+                      <p className="text-[10px] text-text-secondary font-mono">{prog.reviewCount} reseñas detectadas</p>
+                    )}
                   </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
+                    prog.status === 'completed' ? 'bg-green-100 text-success' :
+                    prog.status === 'error' ? 'bg-red-100 text-danger' :
+                    prog.status === 'analyzing' ? 'bg-amber-100 text-warning animate-pulse' :
+                    prog.status === 'fetching' ? 'bg-blue-100 text-accent-blue animate-pulse' :
+                    'bg-bg-secondary text-text-secondary'
+                  }`}>
+                    {prog.status === 'completed' ? 'Completado' :
+                     prog.status === 'error' ? 'Error' :
+                     prog.status === 'analyzing' ? 'Analizando...' :
+                     prog.status === 'fetching' ? 'Descargando...' :
+                     'En Espera'}
+                  </span>
+                  <p className="text-xs text-text-secondary italic max-w-xs truncate">{prog.message}</p>
                 </div>
               </div>
             ))}
           </div>
         </div>
-
-        {/* Keywords */}
-        <div className="glass bg-[#141420]/80 rounded-2xl p-8 border border-white/5 mb-8">
-          <h3 className="text-xl font-bold mb-6 text-white flex items-center gap-2">
-            <span>🔍</span> Palabras Clave Frecuentes
-          </h3>
-          <div className="flex flex-wrap gap-3">
-            {(result.palabras_clave || []).map((kw, i) => {
-              // Calculate size based on frequency relative to max frequency
-              const maxFreq = Math.max(...(result.palabras_clave || []).map(k => k.frecuencia), 1);
-              const relativeSize = Math.max(0.7, ((kw.frecuencia || 1) / maxFreq) * 1.5);
-              
-              const colorClass = 
-                kw.tipo === 'positiva' ? 'text-green-400 bg-green-400/10 border border-green-400/20' :
-                kw.tipo === 'negativa' ? 'text-red-400 bg-red-400/10 border border-red-400/20' :
-                'text-[#8888a0] bg-white/5 border border-white/10';
-
-              return (
-                <span 
-                  key={i} 
-                  className={`rounded-full px-4 py-2 transition-transform hover:scale-110 cursor-default ${colorClass}`}
-                  style={{ fontSize: `${relativeSize}rem` }}
-                  title={`Mencionada ${kw.frecuencia} veces`}
-                >
-                  {kw.palabra}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-
-      </div>
-    );
-  }
-
-  // === INPUT MODE ===
-  return (
-    <div className="max-w-4xl mx-auto space-y-8 animate-fade-in-up">
-      <div className="text-center max-w-2xl mx-auto mb-10">
-        <h1 className="text-3xl font-bold text-white mb-3">Nuevo Análisis de Reseñas</h1>
-        <p className="text-[#8888a0]">
-          Pega las reseñas de tus clientes separadas por al menos una línea en blanco. Nuestra IA extraerá insights accionables al instante.
-        </p>
-      </div>
-
-      {error && (
-        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400">
-          ⚠️ {error}
-        </div>
       )}
-
-      <div className="glass bg-[#141420]/80 rounded-3xl p-2 border border-white/10 glow">
-        <div className="bg-[#0a0a14] rounded-2xl overflow-hidden relative">
-          
-          {loading && (
-            <div className="absolute inset-0 bg-[#0a0a14]/80 backdrop-blur-sm z-20 flex flex-col items-center justify-center">
-              <div className="w-16 h-16 border-4 border-[#7c3aed]/30 border-t-[#06b6d4] rounded-full animate-spin mb-6"></div>
-              <h3 className="text-xl font-bold text-white mb-2">Analizando Reseñas...</h3>
-              <p className="text-[#8888a0] text-sm animate-pulse">Llama 3.1 procesando lenguaje natural</p>
-            </div>
-          )}
-
-          <textarea
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            disabled={loading}
-            className="w-full min-h-[400px] bg-transparent text-[#f0f0f5] p-6 resize-y outline-none focus:ring-0 text-lg leading-relaxed placeholder:text-[#555570]"
-            placeholder="Pega aquí las reseñas de tus clientes...&#10;&#10;Ejemplo:&#10;Excelente producto, llegó antes de lo esperado. La calidad es increíble.&#10;&#10;Mal servicio, tardó 3 semanas en llegar y venía dañado. No recomiendo.&#10;&#10;Buena relación calidad-precio. El empaque podría mejorar pero el producto cumple."
-          ></textarea>
-          
-          <div className="bg-[#141420] border-t border-white/5 p-4 flex flex-col sm:flex-row justify-between items-center gap-4">
-            <div className="flex items-center gap-4">
-              <div className="text-[#8888a0] text-sm">
-                <span className="font-mono text-[#06b6d4] font-bold text-lg mr-2">{detectedReviews}</span> 
-                reseñas detectadas
-              </div>
-              <label className="cursor-pointer text-sm bg-white/5 hover:bg-white/10 border border-white/10 px-4 py-2 rounded-lg text-white transition flex items-center gap-2">
-                <span>📁</span> Cargar JSON
-                <input type="file" accept=".json" className="hidden" onChange={handleFileUpload} />
-              </label>
-            </div>
-            
-            <button 
-              onClick={handleAnalyze}
-              disabled={detectedReviews === 0 || loading}
-              className={`btn-gradient py-3 px-8 text-lg ${detectedReviews === 0 ? 'opacity-50 cursor-not-allowed filter grayscale' : ''}`}
-            >
-              <span>✨</span> Analizar con IA
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="text-center">
-        <p className="text-sm text-[#555570]">
-          Has usado <span className="text-white font-bold">{user?.analyses_count}</span> de <span className="text-white font-bold">{(user?.analyses_limit || 0) > 900000 ? '∞' : user?.analyses_limit}</span> análisis este mes.
-        </p>
-      </div>
     </div>
   );
 }
 
-// Wrapper para Suspense
 export default function AnalyzePage() {
   return (
-    <Suspense fallback={<div className="p-10 text-center text-[#8888a0]">Cargando...</div>}>
+    <Suspense fallback={<div className="p-12 text-center text-text-secondary">Cargando módulo de análisis...</div>}>
       <AnalyzePageContent />
     </Suspense>
   );

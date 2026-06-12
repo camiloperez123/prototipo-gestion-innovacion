@@ -13,12 +13,9 @@ export async function POST(request: Request) {
       );
     }
 
-    if (reviews.length > 5000000) {
-      return NextResponse.json(
-        { error: 'Las reseñas superan el límite de 5,000,000 caracteres (aprox. 1000 reseñas grandes)' },
-        { status: 400 }
-      );
-    }
+    // Límite artificial removido. La API de Google Gemini (Opus/Gemini Pro) soportará el volumen gracias a su ventana de hasta 2M tokens.
+    // Solo validamos que no esté vacío.
+
 
     const result = await analyzeReviews(reviews);
 
