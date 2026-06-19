@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/mock-auth';
+import { LayoutDashboard, FlaskConical, Settings, LogOut, Menu } from 'lucide-react';
+import Logo from '@/components/Logo';
 
 export default function DashboardLayout({
   children,
@@ -36,9 +38,9 @@ export default function DashboardLayout({
   };
 
   const navItems = [
-    { name: 'Dashboard', path: '/dashboard', icon: '📊' },
-    { name: 'Analizar', path: '/analyze', icon: '🔬' },
-    { name: 'Configuración', path: '/settings', icon: '⚙️' },
+    { name: 'Dashboard', path: '/dashboard', icon: <LayoutDashboard size={20} /> },
+    { name: 'Analizar', path: '/analyze', icon: <FlaskConical size={20} /> },
+    { name: 'Configuración', path: '/settings', icon: <Settings size={20} /> },
   ];
 
   return (
@@ -47,10 +49,9 @@ export default function DashboardLayout({
       <aside className={`fixed inset-y-0 left-0 z-50 w-64 bg-bg-sidebar border-r border-border transform transition-transform duration-300 lg:translate-x-0 ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="flex flex-col h-full">
           {/* Logo */}
-          <div className="h-16 flex items-center px-6 border-b border-border">
-            <Link href="/" className="flex items-center gap-2">
-              <span className="text-xl font-bold text-accent-primary">ReviewLens</span>
-              <span>✨</span>
+          <div className="h-20 flex items-center px-4 border-b border-border">
+            <Link href="/" className="flex items-center">
+              <Logo className="scale-90 origin-left" />
             </Link>
           </div>
 
@@ -62,13 +63,13 @@ export default function DashboardLayout({
                 href={item.path}
                 className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
                   pathname === item.path
-                    ? 'bg-bg-hover text-text-primary border-l-2 border-accent-primary font-semibold'
+                    ? 'bg-bg-hover text-accent-primary border-l-2 border-accent-primary font-semibold'
                     : 'text-text-secondary hover:text-text-primary hover:bg-bg-hover'
                 }`}
                 onClick={() => setIsMobileMenuOpen(false)}
               >
-                <span className="text-lg">{item.icon}</span>
-                <span className="font-medium">{item.name}</span>
+                <span className="text-current">{item.icon}</span>
+                <span className="font-medium text-text-primary">{item.name}</span>
               </Link>
             ))}
           </nav>
@@ -91,7 +92,7 @@ export default function DashboardLayout({
                 onClick={() => logout()}
                 className="w-full flex items-center justify-center gap-2 text-sm text-danger hover:bg-danger/10 py-2 rounded-lg transition"
               >
-                <span>🚪</span> Cerrar Sesión
+                <LogOut size={16} /> Cerrar Sesión
               </button>
             </div>
           </div>
@@ -107,7 +108,7 @@ export default function DashboardLayout({
               className="lg:hidden text-text-primary text-xl"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
             >
-              ☰
+              <Menu className="text-text-primary" size={24} />
             </button>
             <h1 className="text-lg font-bold text-text-primary">{getPageTitle()}</h1>
           </div>

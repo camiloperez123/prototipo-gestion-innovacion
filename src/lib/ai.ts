@@ -287,7 +287,50 @@ function fillDefaults(parsed: any, reviews: string): AnalysisResult {
 }
 
 export async function callClaude(reviews: string): Promise<AnalysisResult> {
-  throw new Error("Claude no está configurado aún.");
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) {
+    throw new Error('ANTHROPIC_API_KEY no está configurada en .env.local');
+  }
+
+  const prompt = buildAnalysisPrompt(reviews);
+
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 8000,
+      system: 'Eres un analista de inteligencia de negocio especializado en e-commerce. Respondes ÚNICAMENTE con JSON válido y parseable, sin texto adicional, sin bloques de código markdown.',
+      messages: [{ role: 'user', content: prompt }],
+    }),
+    cache: 'no-store',
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`Error API Claude: ${res.status} — ${err.error?.message || 'desconocido'}`);
+  }
+
+  const data = await res.json();
+  const rawText: string = data.content?.[0]?.text ?? '';
+
+  // Limpiar posibles bloques markdown que el modelo incluya
+  const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+
+  let parsed: AnalysisResult;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const err: any = new Error('Claude devolvió JSON inválido');
+    err.rawText = rawText;
+    throw err;
+  }
+
+  return parsed;
 }
 
 export function generateMockAnalysis(reviews: string, aiFallbackText?: string): AnalysisResult {
@@ -489,15 +532,23 @@ export function generateMockAnalysis(reviews: string, aiFallbackText?: string): 
 }
 
 export async function analyzeReviews(reviews: string): Promise<AnalysisResult> {
+  // Prioridad 1: Claude API (si ANTHROPIC_API_KEY está configurada)
+  if (process.env.ANTHROPIC_API_KEY) {
+    try {
+      console.log('[ReviewLens] Usando Claude API para análisis.');
+      return await callClaude(reviews);
+    } catch (error: any) {
+      console.warn('[ReviewLens] Claude falló, intentando Ollama:', error.message);
+    }
+  }
+
+  // Prioridad 2: Ollama local
   try {
+    console.log('[ReviewLens] Usando Ollama para análisis.');
     return await callOllama(reviews);
   } catch (error: any) {
-    console.log("Ollama falló o no está disponible. Usando mock data.");
-    let fallbackText;
-    if (error && error.rawText) {
-      fallbackText = error.rawText;
-      console.log("Inyectando fallback AI text al mock: " + fallbackText.substring(0, 50) + "...");
-    }
+    console.log('[ReviewLens] Ollama no disponible. Usando análisis heurístico.');
+    const fallbackText = error?.rawText;
     return generateMockAnalysis(reviews, fallbackText);
   }
 }

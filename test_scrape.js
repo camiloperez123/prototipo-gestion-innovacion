@@ -1,0 +1,1 @@
+const cheerio = require('cheerio'); fetch('https://listado.mercadolibre.cl/the-duke-company').then(r => r.text()).then(html => { const $ = cheerio.load(html); const links = []; $('a.ui-search-item__group__element').each((i, el) => links.push($(el).attr('href'))); console.log(links.slice(0,5)); });

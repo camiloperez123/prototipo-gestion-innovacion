@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/mock-auth';
+import { BarChart, TrendingUp, CheckCircle, Tag, Search, Clipboard, Rocket } from 'lucide-react';
+import Logo from '@/components/Logo';
 
 export default function LandingPage() {
   const { user } = useAuth();
@@ -43,8 +45,7 @@ export default function LandingPage() {
       <nav className={`fixed top-0 w-full z-50 transition-all duration-300 ${scrolled ? 'bg-bg-card/90 backdrop-blur-md shadow-sm py-4' : 'py-6'}`}>
         <div className="max-w-7xl mx-auto px-6 flex justify-between items-center">
           <div className="flex items-center gap-2">
-            <span className="text-2xl font-bold text-accent-primary">ReviewLens</span>
-            <span className="text-xl">✨</span>
+            <Logo />
           </div>
           <div className="hidden md:flex items-center gap-8 text-text-secondary font-medium">
             <a href="#caracteristicas" className="hover:text-text-primary transition">Características</a>
@@ -75,8 +76,8 @@ export default function LandingPage() {
         <div className="absolute bottom-[-200px] right-[-200px] w-[600px] h-[600px] bg-accent-soft/20 blur-[120px] rounded-full -z-10"></div>
         
         <div className="text-center z-10 max-w-4xl mx-auto animate-fade-in-up">
-          <div className="inline-block bg-accent-soft/60 px-4 py-2 rounded-full text-sm text-accent-hover mb-8 font-semibold border border-accent-primary/20">
-            🚀 Potenciado por Inteligencia Artificial
+          <div className="inline-flex items-center gap-2 bg-accent-soft/60 px-4 py-2 rounded-full text-sm text-accent-hover mb-8 font-semibold border border-accent-primary/20">
+            <Rocket size={16} /> Potenciado por Inteligencia Artificial
           </div>
           <h1 className="text-5xl md:text-7xl font-extrabold leading-tight mb-6 text-text-primary">
             Transforma Reseñas en<br />
@@ -166,12 +167,12 @@ export default function LandingPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
             {[
-              { icon: '📊', title: 'Análisis de Sentimiento', desc: 'Clasifica automáticamente cada reseña como positiva, negativa o neutral con precisión de IA.' },
-              { icon: '📈', title: 'NPS Estimado', desc: 'Calcula el Net Promoter Score basado en el contenido real de las reseñas de tus clientes.' },
-              { icon: '✅', title: 'Acciones Priorizadas', desc: 'Recibe recomendaciones concretas ordenadas por impacto para mejorar tu negocio.' },
-              { icon: '🏷️', title: 'Temas Principales', desc: 'Identifica automáticamente los temas más mencionados y su sentimiento asociado.' },
-              { icon: '🔍', title: 'Palabras Clave', desc: 'Extrae las palabras más frecuentes para entender qué importa realmente a tus clientes.' },
-              { icon: '📋', title: 'Reportes Completos', desc: 'Dashboards con métricas visuales, gráficos interactivos y datos exportables.' }
+              { icon: <BarChart size={24} className="text-accent-primary" />, title: 'Análisis de Sentimiento', desc: 'Clasifica automáticamente cada reseña como positiva, negativa o neutral con precisión de IA.' },
+              { icon: <TrendingUp size={24} className="text-accent-primary" />, title: 'NPS Estimado', desc: 'Calcula el Net Promoter Score basado en el contenido real de las reseñas de tus clientes.' },
+              { icon: <CheckCircle size={24} className="text-accent-primary" />, title: 'Acciones Priorizadas', desc: 'Recibe recomendaciones concretas ordenadas por impacto para mejorar tu negocio.' },
+              { icon: <Tag size={24} className="text-accent-primary" />, title: 'Temas Principales', desc: 'Identifica automáticamente los temas más mencionados y su sentimiento asociado.' },
+              { icon: <Search size={24} className="text-accent-primary" />, title: 'Palabras Clave', desc: 'Extrae las palabras más frecuentes para entender qué importa realmente a tus clientes.' },
+              { icon: <Clipboard size={24} className="text-accent-primary" />, title: 'Reportes Completos', desc: 'Dashboards con métricas visuales, gráficos interactivos y datos exportables.' }
             ].map((feature, i) => (
               <div key={i} className="card bg-bg-card border border-border rounded-2xl p-8 hover:border-accent-primary/40 hover:shadow-md transition-all duration-300 animate-on-scroll opacity-0">
                 <div className="w-12 h-12 rounded-full bg-accent-soft flex items-center justify-center text-xl mb-6 border border-border">

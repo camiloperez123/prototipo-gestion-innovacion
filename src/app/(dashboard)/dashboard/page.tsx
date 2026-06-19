@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/mock-auth';
 import { getProducts } from '@/lib/mock-db';
 import type { Product } from '@/types';
+import { Hand, FlaskConical, Package, MessageSquare, TrendingUp, Inbox } from 'lucide-react';
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -36,11 +37,11 @@ export default function DashboardPage() {
       {/* Welcome & Actions */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-text-primary mb-1">Hola, {user?.name.split(' ')[0]} 👋</h1>
+          <h1 className="text-3xl font-bold text-text-primary mb-1 flex items-center gap-2">Hola, {user?.name.split(' ')[0]} <Hand className="text-amber-500" size={28} /></h1>
           <p className="text-text-secondary">Monitorea la experiencia del cliente para todos tus productos y negocios.</p>
         </div>
         <Link href="/analyze" className="px-5 py-3 bg-accent-primary hover:bg-accent-hover text-white font-semibold rounded-xl transition shadow-sm text-sm flex items-center gap-2">
-          <span>🔬</span> Analizar Nuevas Reseñas
+          <FlaskConical size={16} /> Analizar Nuevas Reseñas
         </Link>
       </div>
 
@@ -49,7 +50,7 @@ export default function DashboardPage() {
         {/* Stat 1 */}
         <div className="card p-6 bg-bg-card border border-border hover:shadow-md transition">
           <div className="flex items-center gap-3 mb-3 text-text-secondary">
-            <span className="text-xl">📦</span>
+            <Package size={20} />
             <span className="font-medium text-sm">Productos Monitoreados</span>
           </div>
           <div className="text-3xl font-bold text-text-primary font-mono">{products.length}</div>
@@ -58,7 +59,7 @@ export default function DashboardPage() {
         {/* Stat 2 */}
         <div className="card p-6 bg-bg-card border border-border hover:shadow-md transition">
           <div className="flex items-center gap-3 mb-3 text-text-secondary">
-            <span className="text-xl">🔬</span>
+            <FlaskConical size={20} />
             <span className="font-medium text-sm">Total Análisis</span>
           </div>
           <div className="text-3xl font-bold text-text-primary font-mono">{totalAnalyses}</div>
@@ -67,7 +68,7 @@ export default function DashboardPage() {
         {/* Stat 3 */}
         <div className="card p-6 bg-bg-card border border-border hover:shadow-md transition">
           <div className="flex items-center gap-3 mb-3 text-text-secondary">
-            <span className="text-xl">💬</span>
+            <MessageSquare size={20} />
             <span className="font-medium text-sm">Reseñas Procesadas</span>
           </div>
           <div className="text-3xl font-bold text-text-primary font-mono">{totalReviews}</div>
@@ -76,7 +77,7 @@ export default function DashboardPage() {
         {/* Stat 4 */}
         <div className="card p-6 bg-bg-card border border-border hover:shadow-md transition">
           <div className="flex items-center gap-3 mb-3 text-text-secondary">
-            <span className="text-xl">📈</span>
+            <TrendingUp size={20} />
             <span className="font-medium text-sm">NPS Promedio Global</span>
           </div>
           <div className={`text-3xl font-bold font-mono ${
@@ -95,7 +96,7 @@ export default function DashboardPage() {
           <div className="p-12 text-center text-text-secondary">Cargando catálogo...</div>
         ) : products.length === 0 ? (
           <div className="card p-16 text-center bg-bg-card border border-border">
-            <div className="text-5xl mb-4">📭</div>
+            <div className="flex justify-center mb-4"><Inbox size={48} className="text-text-muted" strokeWidth={1} /></div>
             <h3 className="text-xl font-bold text-text-primary mb-2">Aún no tienes productos o negocios</h3>
             <p className="text-text-secondary max-w-md mx-auto mb-6">Analiza reseñas pegando texto, buscando un negocio en Google Maps o subiendo un archivo JSON agrupado para ver estadísticas.</p>
             <Link href="/analyze" className="px-5 py-3 bg-accent-primary hover:bg-accent-hover text-white font-semibold rounded-xl transition shadow-sm text-sm inline-block">
@@ -113,9 +114,13 @@ export default function DashboardPage() {
                 <div className="space-y-4">
                   {/* Header */}
                   <div className="flex justify-between items-start">
-                    <span className="text-3xl bg-bg-secondary p-2.5 rounded-xl block">
-                      {product.thumbnail_emoji || '📦'}
-                    </span>
+                    <div className="w-16 h-16 bg-white border border-border p-1 rounded-xl flex-shrink-0 flex items-center justify-center overflow-hidden">
+                      {product.thumbnail ? (
+                        <img src={product.thumbnail} alt={product.name} className="w-full h-full object-contain mix-blend-multiply" />
+                      ) : (
+                        <Package size={32} className="text-text-muted" strokeWidth={1.5} />
+                      )}
+                    </div>
                     <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
                       product.avg_sentiment === 'Positivo' ? 'bg-green-50 text-success border border-green-200' :
                       product.avg_sentiment === 'Negativo' ? 'bg-red-50 text-danger border border-red-200' :

@@ -144,7 +144,8 @@ export interface Product {
   last_analysis_date: string;
   avg_nps: number;
   avg_sentiment: 'Positivo' | 'Negativo' | 'Mixto' | 'Neutral';
-  thumbnail_emoji: string;
+  thumbnail: string;
+  thumbnail_emoji?: string;
 }
 
 export interface UserProfile {

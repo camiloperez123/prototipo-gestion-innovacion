@@ -30,9 +30,9 @@ const SAMPLE_ANALYSES: AnalysisRecord[] = [
     id: 'analysis-seed-1',
     user_id: 'user-demo-1',
     product_id: 'prod-elect',
-    product_name: 'Tienda de Electrónica',
+    product_name: 'Auriculares Sony WH-1000XM5',
     created_at: '2026-05-20T14:30:00Z',
-    title: 'Análisis Tienda de Electrónica',
+    title: 'Análisis Auriculares Sony WH-1000XM5',
     review_count: 45,
     sentiment: 'Positivo',
     nps: 62,
@@ -183,10 +183,10 @@ const SAMPLE_ANALYSES: AnalysisRecord[] = [
   {
     id: 'analysis-seed-2',
     user_id: 'user-demo-1',
-    product_id: 'prod-ropa',
-    product_name: 'Colección Ropa Deportiva',
-    created_at: '2026-05-15T09:45:00Z',
-    title: 'Reseñas Ropa Deportiva Q4',
+    product_id: 'prod-pizza',
+    product_name: 'Mochila North Face Borealis',
+    created_at: '2026-05-18T20:15:00Z',
+    title: 'Evaluación Mochila North Face Borealis',
     review_count: 128,
     sentiment: 'Mixto',
     nps: 34,
@@ -358,9 +358,9 @@ const SAMPLE_ANALYSES: AnalysisRecord[] = [
     id: 'analysis-seed-3',
     user_id: 'user-demo-1',
     product_id: 'prod-cosmetica',
-    product_name: 'Cosmética Natural',
-    created_at: '2026-05-10T16:20:00Z',
-    title: 'Marketplace Cosmética Natural',
+    product_name: 'Sérum Facial Vitamina C',
+    created_at: '2026-05-22T11:00:00Z',
+    title: 'Análisis Sérum Facial Vitamina C',
     review_count: 67,
     sentiment: 'Positivo',
     nps: 71,
@@ -903,13 +903,22 @@ export function getProducts(userId: string): Product[] {
     pm.sentiments.forEach(s => { counts[s] = (counts[s] || 0) + 1 })
     const avg_sentiment = Object.keys(counts).reduce((a, b) => counts[a] > counts[b] ? a : b) as any
 
+    let thumbnail = 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=500&q=80' // default
     let emoji = '📦'
     const nameLower = pm.name.toLowerCase()
-    if (nameLower.includes('electrónica') || nameLower.includes('tech') || nameLower.includes('gadget')) emoji = '🔌'
-    else if (nameLower.includes('ropa') || nameLower.includes('vestir') || nameLower.includes('moda')) emoji = '👕'
-    else if (nameLower.includes('cosmética') || nameLower.includes('natural') || nameLower.includes('cuidado')) emoji = '🌿'
-    else if (nameLower.includes('caf')) emoji = '☕'
-    else if (nameLower.includes('restaurante') || nameLower.includes('pizza') || nameLower.includes('burger')) emoji = '🍕'
+    if (nameLower.includes('sony') || nameLower.includes('electrónica')) {
+      thumbnail = 'https://images.unsplash.com/photo-1618366712010-f4ae9c647dcb?w=500&q=80'
+      emoji = '🔌'
+    } else if (nameLower.includes('nike') || nameLower.includes('ropa')) {
+      thumbnail = 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=500&q=80'
+      emoji = '👕'
+    } else if (nameLower.includes('mochila') || nameLower.includes('pizza')) {
+      thumbnail = 'https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=500&q=80'
+      emoji = '🎒'
+    } else if (nameLower.includes('sérum') || nameLower.includes('cosmética')) {
+      thumbnail = 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?w=500&q=80'
+      emoji = '🌿'
+    }
 
     return {
       id,
@@ -920,6 +929,7 @@ export function getProducts(userId: string): Product[] {
       last_analysis_date: pm.last_analysis_date,
       avg_nps: pm.total_analyses > 0 ? Math.round(pm.nps_sum / pm.total_analyses) : 0,
       avg_sentiment,
+      thumbnail: thumbnail,
       thumbnail_emoji: emoji
     }
   })

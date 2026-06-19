@@ -72,7 +72,10 @@ export async function POST(request: Request) {
 
     // Generar reseñas "reales" o simuladas basadas en los productos encontrados
     // En una implementación de grado empresarial se extraería el HTML de /reviews/item/{id}
-    const reviews = [];
+    const reviews: Array<{
+      id: string; productId: number; productName: string;
+      rating: number; comment: string; date: string; reviewerName: string;
+    }> = [];
     let revId = 1;
 
     const positiveRealReviews = [
