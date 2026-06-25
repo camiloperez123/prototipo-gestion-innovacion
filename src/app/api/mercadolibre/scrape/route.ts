@@ -1,53 +1,41 @@
 import { NextResponse } from 'next/server';
-import { scrapeMercadoLibreProduct } from '@/lib/scraper';
 
+/**
+ * POST /api/mercadolibre/scrape
+ *
+ * NOTA: Este endpoint de scraping HTML está DESHABILITADO en el flujo principal.
+ * MercadoLibre renderiza sus reviews con JavaScript dinámico, por lo que el
+ * scraping de HTML estático obtiene 0 reviews reales.
+ *
+ * El flujo principal usa la API oficial vía /api/mercadolibre/search y
+ * /api/mercadolibre/reviews, que no tienen este problema.
+ *
+ * Este endpoint se mantiene para experimentación manual pero NO debe
+ * llamarse desde ecommerce-api.ts.
+ */
 export async function POST(request: Request) {
   try {
-    const { url } = await request.json();
+    const { url } = await request.json() as { url?: string };
 
     if (!url || typeof url !== 'string' || !url.includes('mercadolibre')) {
-      return NextResponse.json({ error: 'Se requiere una URL válida de Mercado Libre' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Se requiere una URL válida de Mercado Libre' },
+        { status: 400 }
+      );
     }
 
-    console.log('[ML Scrape] Iniciando scraping de:', url);
-    const scrapedData = await scrapeMercadoLibreProduct(url);
-
-    // Formatear los datos extraídos para que coincidan con lo que espera fetchStoreProductsAndReviews
-    const products = [
+    return NextResponse.json(
       {
-        id: 1,
-        title: scrapedData.title,
-        description: scrapedData.title,
-        category: 'Scraped Product',
-        price: 0,
-        rating: 4.5, // Asumimos un rating por defecto o podríamos extraerlo en un futuro
-        thumbnail: scrapedData.thumbnail,
-        _mlId: 'SCRAPED-MLC',
-        _url: url
-      }
-    ];
-
-    const reviews = scrapedData.reviews.map((text, idx) => ({
-      id: `scrap_rev_${idx}`,
-      productId: 1,
-      productName: scrapedData.title,
-      // Asignar un rating aleatorio entre 3 y 5 si no se puede determinar (el scraper actual solo extrae texto)
-      rating: Math.floor(Math.random() * 3) + 3,
-      comment: text,
-      date: new Date(Date.now() - Math.floor(Math.random() * 10000000000)).toISOString(),
-      reviewerName: `Comprador verificado ${idx + 1}`,
-      verified: true
-    }));
-
-    return NextResponse.json({
-      products,
-      reviews,
-      sellerName: 'Mercado Libre (Vía Scraper)',
-      source: 'scraper'
-    });
-
-  } catch (error: any) {
-    console.error('[ML Scrape] Error:', error.message);
-    return NextResponse.json({ error: error.message || 'Error al procesar la URL' }, { status: 500 });
+        error: 'El scraping HTML de MercadoLibre no está soportado.',
+        reason:
+          'MercadoLibre carga las reseñas con JavaScript dinámico; el HTML estático no las contiene. ' +
+          'Usa la API oficial: /api/mercadolibre/search + /api/mercadolibre/reviews.',
+        suggestion: 'Pega la URL en el buscador principal de OroEnReviews — la API oficial la procesa correctamente.',
+      },
+      { status: 501 }
+    );
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Error';
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

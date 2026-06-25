@@ -1,4 +1,5 @@
 import { mockScenarios, MockScenarioId } from './mock-scenarios';
+import { getRandomReviews } from './realistic-mock-reviews';
 
 export interface EcommerceProduct {
   id: number;
@@ -158,6 +159,51 @@ export async function fetchMercadoLibreReviews(
   }));
 }
 
+// ─── Shopify: buscar productos vía products.json y scraping ──────────────────────────
+
+export async function searchShopifyProducts(
+  input: string
+): Promise<{ products: EcommerceProduct[]; sellerName: string; sellerId: string }> {
+  const res = await fetch('/api/shopify/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ input }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `Error buscando en Shopify: ${res.status}`);
+  }
+
+  const data = await res.json();
+  return {
+    products: data.products || [],
+    sellerName: data.sellerName || 'Shopify Store',
+    sellerId: data.sellerId || '',
+  };
+}
+
+export async function fetchShopifyReviews(
+  url: string,
+  productId: number,
+  productName: string
+): Promise<EcommerceReview[]> {
+  if (!url) return [];
+  const res = await fetch('/api/shopify/reviews', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, productId, productName }),
+  });
+
+  if (!res.ok) {
+    console.warn('Error fetching Shopify reviews');
+    return [];
+  }
+
+  const data = await res.json();
+  return data.reviews || [];
+}
+
 /**
  * Obtiene productos y reseñas para el modo E-commerce store.
  *
@@ -203,43 +249,59 @@ export async function fetchStoreProductsAndReviews(
       let count = Math.floor(Math.random() * 45) + 5;
       if (index === 0) count = 300;
       if (index === 1) count = 150;
-      allReviews = allReviews.concat(generateMockReviewsForProduct(p, count));
+      allReviews = allReviews.concat(getRandomReviews(count, p.id, p.title));
     });
 
-    return { products, reviews: allReviews, sellerName: 'Demo Store' };
+    // Extraer un posible nombre de tienda si vino un dominio
+    let fallbackSeller = 'Demo Store';
+    if (domain && domain.includes('.')) {
+      fallbackSeller = domain.split('.')[0];
+      fallbackSeller = fallbackSeller.charAt(0).toUpperCase() + fallbackSeller.slice(1) + ' (Simulado)';
+    }
+
+    return { products, reviews: allReviews, sellerName: fallbackSeller };
   }
 
   const isMeli =
     platform === 'mercadolibre' ||
-    domain.toLowerCase().includes('mercadolibre') ||
-    /^ML[A-Z]\d+$/i.test(domain.trim()) ||
-    domain.includes('/p/ML') ||
-    domain.includes('/ML') ||
-    /^\d{6,12}$/.test(domain.trim()); // seller_id numérico
+    (domain.toLowerCase().includes('mercadolibre') || /^ML[A-Z]\d+$/i.test(domain.trim()) || domain.includes('/p/ML') || domain.includes('/ML') || /^\d{6,12}$/.test(domain.trim()));
+
+  const isShopify = platform === 'shopify' || (!isMeli && domain.includes('.'));
+
+  if (isShopify && domain.trim() !== '') {
+    try {
+      const { products, sellerName } = await searchShopifyProducts(domain);
+
+      if (products.length === 0) {
+        throw new Error('No se encontraron productos en esta tienda Shopify.');
+      }
+
+      // Fetch reviews for up to 5 products
+      const reviewBatches = await Promise.allSettled(
+        products.slice(0, 5).map((p) =>
+          p.url ? fetchShopifyReviews(p.url, p.id, p.title) : Promise.resolve([] as EcommerceReview[])
+        )
+      );
+
+      let allReviews: EcommerceReview[] = [];
+      reviewBatches.forEach((result) => {
+        if (result.status === 'fulfilled') allReviews = allReviews.concat(result.value);
+      });
+
+      return { products, reviews: allReviews, sellerName };
+    } catch (error: any) {
+      console.warn("Fallo en Shopify scraper, usando fallback sintético:", error.message);
+      // Fallback a DummyJSON + Realistic Reviews
+      return fetchStoreProductsAndReviews(domain, platform, true, 'random');
+    }
+  }
 
   if (isMeli && domain.trim() !== '') {
     try {
-      // 1. Intentamos usar el scraper si parece ser una URL de producto directa
-      if (domain.includes('mercadolibre') && (domain.includes('/p/ML') || domain.includes('-JM') || domain.includes('/ML'))) {
-        const scrapeRes = await fetch('/api/mercadolibre/scrape', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: domain }),
-        });
-        
-        if (scrapeRes.ok) {
-          const scrapedData = await scrapeRes.json();
-          if (scrapedData.products && scrapedData.products.length > 0) {
-            return {
-              products: scrapedData.products,
-              reviews: scrapedData.reviews,
-              sellerName: scrapedData.sellerName
-            };
-          }
-        }
-      }
-
-      // Paso 2: productos reales de la tienda (vía API oficial - que podría fallar por permisos)
+      // Usamos siempre la API oficial de MercadoLibre.
+      // El scraper HTML no se usa aquí: ML sirve sus páginas con JS dinámico
+      // y bloquea requests sin headless browser, por lo que la API es más
+      // confiable para cualquier tipo de input (URL, ID, texto, tienda).
       const { products, sellerName } = await searchMercadoLibreProducts(domain);
 
       if (products.length === 0) {
@@ -248,7 +310,7 @@ export async function fetchStoreProductsAndReviews(
         );
       }
 
-      // Paso 3: reseñas reales de los primeros 5 productos en paralelo
+      // Reseñas reales de los primeros 5 productos en paralelo
       const reviewBatches = await Promise.allSettled(
         products.slice(0, 5).map((p) =>
           p._mlId
@@ -264,38 +326,8 @@ export async function fetchStoreProductsAndReviews(
 
       return { products, reviews: allReviews, sellerName };
     } catch (error: any) {
-      console.warn("Fallo en la conexión oficial o scraper de ML:", error.message);
-      
-      // En lugar de romper la app con un error, hacemos un fallback automático a los datos mock.
-      // Extraemos el nombre de la tienda o búsqueda para personalizar el fallback.
-      let fallbackName = 'Demo Store';
-      const storeMatch = domain.match(/\/tienda\/([^#?/]+)/i);
-      if (storeMatch) {
-        fallbackName = storeMatch[1].replace(/-/g, ' ').toUpperCase() + ' (Simulado)';
-      } else if (!domain.includes('http')) {
-        fallbackName = domain + ' (Simulado)';
-      } else {
-        fallbackName = 'Producto Simulado';
-      }
-
-      // ─── Fallback automático a DummyJSON ────────────
-      const res = await fetch('https://dummyjson.com/products?limit=15');
-      if (!res.ok) throw new Error('Fallo al obtener productos de demostración');
-  
-      const data = await res.json();
-      const products: EcommerceProduct[] = data.products;
-  
-      let allReviews: EcommerceReview[] = [];
-      products.forEach((p, index) => {
-        let count = Math.floor(Math.random() * 45) + 5;
-        if (index === 0) count = 300;
-        if (index === 1) count = 150;
-        // Personalizar el nombre del producto en el mock
-        p.title = `${p.title} - ${fallbackName.replace(' (Simulado)', '')}`;
-        allReviews = allReviews.concat(generateMockReviewsForProduct(p, count));
-      });
-  
-      return { products, reviews: allReviews, sellerName: fallbackName };
+      console.error('[ML] Error con API oficial, usando fallback sintético:', error.message);
+      return fetchStoreProductsAndReviews(domain, platform, true, 'random');
     }
   }
 

@@ -32,6 +32,7 @@ function AnalyzePageContent() {
   const [jsonFileName, setJsonFileName] = useState('');
   const [jsonRawData, setJsonRawData] = useState<any[]>([]);
   const [productKey, setProductKey] = useState('producto'); // Campo del JSON que define el producto
+  const [textKey, setTextKey] = useState(''); // Campo opcional que define el texto de la reseña
   
   // Store Analysis states
   const [storeLoading, setStoreLoading] = useState(false);
@@ -151,6 +152,89 @@ function AnalyzePageContent() {
     });
   };
 
+  // --- Procesar JSON localmente sin enviar a la IA ---
+  const handleProcessJsonLocal = () => {
+    if (jsonRawData.length === 0) {
+      setError('Por favor carga un JSON válido.');
+      return;
+    }
+    
+    setError('');
+    
+    // Agrupar por producto
+    const grouped: Record<string, any[]> = {};
+    jsonRawData.forEach((item) => {
+      const pName = String(item[productKey] || item['producto'] || item['product'] || 'General').trim();
+      
+      const textKeys = ['text', 'content', 'comment', 'review', 'snippet', 'body', 'comentario', 'reseña', 'description', 'reviewText', 'review_text', 'summary'];
+      let reviewText = '';
+      
+      if (textKey && item[textKey] && typeof item[textKey] === 'string') {
+        reviewText = item[textKey].trim();
+      } else {
+        for (const key of textKeys) {
+          if (item[key] && typeof item[key] === 'string') {
+            reviewText = item[key].trim();
+            break;
+          }
+        }
+      }
+      
+      if (!reviewText && typeof item === 'string') {
+        reviewText = item;
+      }
+
+      if (reviewText) {
+        if (!grouped[pName]) grouped[pName] = [];
+        grouped[pName].push({ text: reviewText, rating: item.rating || 5 });
+      }
+    });
+
+    const productNames = Object.keys(grouped);
+    if (productNames.length === 0) {
+      setError('No se detectaron textos de reseñas en el archivo. Asegúrate de incluir campos como "text" o indicarlo en la configuración.');
+      return;
+    }
+
+    // Convertir a storeProducts y storeReviews
+    const mockProducts: EcommerceProduct[] = [];
+    const mockReviews: EcommerceReview[] = [];
+    
+    productNames.forEach((pName, index) => {
+      const productId = index + 1;
+      mockProducts.push({
+        id: productId,
+        title: pName,
+        price: 0,
+        permalink: '#',
+        thumbnail: '',
+        reviewsCount: grouped[pName].length
+      });
+      
+      grouped[pName].forEach((r: any) => {
+        mockReviews.push({
+          id: Math.random().toString(36).substr(2, 9),
+          productId: productId,
+          productName: pName,
+          rating: r.rating,
+          comment: r.text,
+          date: new Date().toISOString()
+        });
+      });
+    });
+
+    setStoreProducts(mockProducts);
+    setStoreReviews(mockReviews);
+    setSellerName('Archivo JSON Local');
+    
+    const initialSelection: Record<number, boolean> = {};
+    mockProducts.forEach(p => initialSelection[p.id] = false);
+    setSelectedStoreProducts(initialSelection);
+    
+    setStoreConnected(true);
+  };
+
+
   // Ejecutar el flujo de análisis
   const handleStartAnalysis = async () => {
     if (!user) return;
@@ -226,9 +310,9 @@ function AnalyzePageContent() {
            setActiveResultTab(firstCompleted);
         }
 
-      } else if (activeMode === 'store') {
-        // --- MODO E-COMMERCE STORE ---
-        if (storeReviews.length === 0) throw new Error('Carga los datos de tu tienda primero.');
+      } else if (activeMode === 'store' || activeMode === 'json') {
+        // --- MODO E-COMMERCE STORE Y JSON UNIFICADO ---
+        if (storeReviews.length === 0) throw new Error('No hay datos procesados. Por favor carga los datos primero.');
 
         let targetReviews: EcommerceReview[] = [];
 
@@ -275,7 +359,7 @@ function AnalyzePageContent() {
         for (const pName of analysisKeys) {
           const isStoreOverall = pName === 'STORE_OVERALL';
           const targetReviewsForStep = isStoreOverall ? sampledReviews : groupedByProduct[pName];
-          const displayTitle = isStoreOverall ? 'Visión General de la Tienda' : pName;
+          const displayTitle = isStoreOverall ? 'Visión General' : pName;
           
           setAnalysisProgress(prev => ({
             ...prev,
@@ -294,11 +378,11 @@ function AnalyzePageContent() {
             if (!analyzeRes.ok) throw new Error('Fallo al analizar.');
             const analysisData: AnalysisResult = await analyzeRes.json();
             
-            const record = saveAnalysis(user.id, isStoreOverall ? 'Análisis General Tienda' : `Producto: ${pName}`, analysisData, targetReviewsForStep.length, undefined, displayTitle);
+            const record = saveAnalysis(user.id, isStoreOverall ? 'Análisis General Multi-Producto' : `Producto: ${pName}`, analysisData, targetReviewsForStep.length, undefined, displayTitle);
             tempResults[pName] = { 
               ...analysisData, 
               recordId: record.id,
-              rawReviews: targetReviewsForStep.map(r => ({ product: r.productName || 'Tienda', rating: r.rating, text: r.comment }))
+              rawReviews: targetReviewsForStep.map(r => ({ product: r.productName || 'General', rating: r.rating, text: r.comment }))
             };
             
             setAnalysisProgress(prev => ({ ...prev, [pName]: { ...prev[pName], status: 'completed', message: 'Completado' }}));
@@ -309,95 +393,6 @@ function AnalyzePageContent() {
 
         setResults(tempResults);
         const firstCompleted = analysisKeys.find(k => tempResults[k]) || analysisKeys[0];
-        if (firstCompleted) {
-          setActiveResultTab(firstCompleted);
-        }
-
-      } else if (activeMode === 'json') {
-        // --- MODO UPLOAD JSON ---
-        if (jsonRawData.length === 0) throw new Error('Por favor carga un JSON válido.');
-
-        // Agrupar por la variable de producto indicada
-        const grouped: Record<string, string[]> = {};
-        
-        jsonRawData.forEach((item) => {
-          // Intentar obtener el nombre del producto según la llave ingresada
-          const pName = String(item[productKey] || item['producto'] || item['product'] || 'General').trim();
-          
-          // Buscar texto de la reseña
-          const textKeys = ['text', 'content', 'comment', 'review', 'snippet', 'body', 'comentario', 'reseña'];
-          let reviewText = '';
-          for (const key of textKeys) {
-            if (item[key] && typeof item[key] === 'string') {
-              reviewText = item[key].trim();
-              break;
-            }
-          }
-          
-          // Si no se encuentra una clave explícita de texto, ver si el objeto mismo es un string
-          if (!reviewText && typeof item === 'string') {
-            reviewText = item;
-          }
-
-          if (reviewText) {
-            if (!grouped[pName]) grouped[pName] = [];
-            grouped[pName].push(reviewText);
-          }
-        });
-
-        const productNames = Object.keys(grouped);
-        if (productNames.length === 0) {
-          throw new Error('No se detectaron textos de reseñas en el archivo. Asegúrate de incluir campos como "text" o "comentario".');
-        }
-
-        // Inicializar progress
-        const initialProgress: typeof analysisProgress = {};
-        productNames.forEach(name => {
-          initialProgress[name] = { status: 'pending', message: 'Esperando turno...', reviewCount: grouped[name].length };
-        });
-        setAnalysisProgress(initialProgress);
-
-        const tempResults: typeof results = {};
-
-        // Procesar productos secuencialmente
-        for (const name of productNames) {
-          setAnalysisProgress(prev => ({
-            ...prev,
-            [name]: { ...prev[name], status: 'analyzing', message: 'Analizando reseñas con AI...' }
-          }));
-
-          try {
-            const reviewsText = grouped[name].join('\n\n');
-            const res = await fetch('/api/analyze', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ reviews: reviewsText })
-            });
-
-            if (!res.ok) throw new Error('Fallo de respuesta del servidor analítico.');
-            const data: AnalysisResult = await res.json();
-
-            const record = saveAnalysis(user.id, `Análisis JSON - ${name}`, data, grouped[name].length, undefined, name);
-            tempResults[name] = { 
-              ...data, 
-              recordId: record.id,
-              rawReviews: grouped[name].map(text => ({ product: name, rating: 0, text }))
-            };
-
-            setAnalysisProgress(prev => ({
-              ...prev,
-              [name]: { ...prev[name], status: 'completed', message: 'Completado' }
-            }));
-          } catch (err: any) {
-            setAnalysisProgress(prev => ({
-              ...prev,
-              [name]: { ...prev[name], status: 'error', message: err.message || 'Error' }
-            }));
-          }
-        }
-
-        setResults(tempResults);
-        const firstCompleted = Object.keys(tempResults)[0];
         if (firstCompleted) {
           setActiveResultTab(firstCompleted);
         }
@@ -1258,14 +1253,28 @@ function AnalyzePageContent() {
             {!storeConnected ? (
               <div className="space-y-4">
                 <div>
-                  <h3 className="text-sm font-bold text-text-primary mb-1">Analizar Productos de MercadoLibre</h3>
-                  <p className="text-xs text-text-secondary mb-1">Ingresa cualquiera de estos formatos para traer reseñas reales vía la <span className="font-semibold text-accent-primary">API oficial de MercadoLibre</span> — sin scraping.</p>
-                  <ul className="text-xs text-text-muted list-disc list-inside space-y-0.5 mb-4">
-                    <li><span className="font-mono bg-bg-secondary px-1 rounded">https://www.mercadolibre.cl/p/MLC123456</span> — URL de página de catálogo</li>
-                    <li><span className="font-mono bg-bg-secondary px-1 rounded">https://articulo.mercadolibre.cl/MLC-123456789</span> — URL de producto específico</li>
-                    <li><span className="font-mono bg-bg-secondary px-1 rounded">MLC123456789</span> — ID de ítem directo</li>
-                    <li><span className="font-mono bg-bg-secondary px-1 rounded">auriculares Sony</span> — búsqueda de texto libre</li>
-                  </ul>
+                  <h3 className="text-sm font-bold text-text-primary mb-1">
+                    {storePlatform === 'shopify' ? 'Analizar Tienda Shopify' : 'Analizar Productos de MercadoLibre'}
+                  </h3>
+                  <p className="text-xs text-text-secondary mb-1">
+                    {storePlatform === 'shopify' 
+                      ? <span>Ingresa la URL de una tienda Shopify o un producto para extraer su catálogo y reseñas mediante nuestro <span className="font-semibold text-accent-primary">Scraper Universal</span>.</span>
+                      : <span>Ingresa cualquiera de estos formatos para traer reseñas reales vía la <span className="font-semibold text-accent-primary">API oficial de MercadoLibre</span> — sin scraping.</span>
+                    }
+                  </p>
+                  
+                  {storePlatform === 'mercadolibre' ? (
+                    <ul className="text-xs text-text-muted list-disc list-inside space-y-0.5 mb-4">
+                      <li><span className="font-mono bg-bg-secondary px-1 rounded">https://www.mercadolibre.cl/p/MLC123456</span> — URL de catálogo</li>
+                      <li><span className="font-mono bg-bg-secondary px-1 rounded">MLC123456789</span> — ID directo</li>
+                      <li><span className="font-mono bg-bg-secondary px-1 rounded">auriculares Sony</span> — búsqueda</li>
+                    </ul>
+                  ) : (
+                    <ul className="text-xs text-text-muted list-disc list-inside space-y-0.5 mb-4">
+                      <li><span className="font-mono bg-bg-secondary px-1 rounded">https://mitienda.com</span> — URL de la tienda entera</li>
+                      <li><span className="font-mono bg-bg-secondary px-1 rounded">https://mitienda.com/products/zapato</span> — Producto específico</li>
+                    </ul>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1277,7 +1286,7 @@ function AnalyzePageContent() {
                       className="w-full px-4 py-2.5 rounded-xl border border-border bg-bg-primary text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary"
                     >
                       <option value="mercadolibre">MercadoLibre (API Oficial ✓)</option>
-                      <option value="shopify" disabled>Shopify (Próximamente)</option>
+                      <option value="shopify">Shopify (Scraper Universal ✓)</option>
                       <option value="googleshopping" disabled>Google Shopping (Próximamente)</option>
                       <option value="etsy" disabled>Etsy (Próximamente)</option>
                     </select>
@@ -1289,7 +1298,7 @@ function AnalyzePageContent() {
                         type="text"
                         value={storeDomain}
                         onChange={(e) => setStoreDomain(e.target.value)}
-                        placeholder="Ej: MLC123456789 o 'auriculares Sony'"
+                        placeholder={storePlatform === 'shopify' ? "Ej: https://mitienda.com o .../products/zapatos" : "Ej: MLC123456789 o 'auriculares Sony'"}
                         className="flex-1 px-4 py-2.5 rounded-xl border border-border bg-bg-primary text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary"
                         onKeyDown={(e) => e.key === 'Enter' && handleFetchStore()}
                       />
@@ -1443,9 +1452,19 @@ function AnalyzePageContent() {
                   className="w-full px-4 py-2.5 rounded-xl border border-border bg-bg-primary text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary font-mono"
                 />
               </div>
-              <div className="flex items-end">
+              <div>
+                <label className="block text-sm font-semibold text-text-primary mb-1">Variable del Texto de la Reseña (Opcional)</label>
+                <input
+                  type="text"
+                  value={textKey}
+                  onChange={(e) => setTextKey(e.target.value)}
+                  placeholder="Ej: description, reviewText, text"
+                  className="w-full px-4 py-2.5 rounded-xl border border-border bg-bg-primary text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary font-mono"
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-end">
                 <p className="text-xs text-text-secondary leading-normal">
-                  * Indícale al sistema qué campo del JSON contiene el nombre del producto para agrupar y analizar por separado cada uno.
+                  * Indícale al sistema qué campo del JSON contiene el nombre del producto y cuál el texto de la reseña. Si dejas el texto vacío, la IA intentará detectarlo automáticamente.
                 </p>
               </div>
             </div>
@@ -1489,30 +1508,39 @@ function AnalyzePageContent() {
             {activeMode === 'text' && manualText.trim().length > 0 && (
               <span>Preparado para analizar {detectedReviews} reseñas.</span>
             )}
-            {activeMode === 'store' && storeProducts.length > 0 && (
+            {(activeMode === 'store' || activeMode === 'json') && storeProducts.length > 0 && (
               <span>
                 {analysisScope === 'store' 
-                  ? `Se analizará toda la tienda (${storeReviews.length} reseñas).` 
+                  ? `Se analizarán ${storeReviews.length} reseñas consolidadas.` 
                   : `Se analizarán los productos seleccionados.`}
               </span>
             )}
-            {activeMode === 'json' && jsonRawData.length > 0 && (
-              <span>Listo para agrupar y analizar {jsonRawData.length} registros.</span>
+            {activeMode === 'json' && jsonRawData.length > 0 && !storeConnected && (
+              <span>Listo para procesar {jsonRawData.length} registros del JSON.</span>
             )}
           </div>
 
-          <button
-            onClick={handleStartAnalysis}
-            disabled={
-              loading || 
-              (activeMode === 'text' && !manualText.trim()) || 
-              (activeMode === 'store' && (storeProducts.length === 0 || (analysisScope === 'product' && !Object.values(selectedStoreProducts).some(Boolean)))) || 
-              (activeMode === 'json' && jsonRawData.length === 0)
-            }
-            className="px-6 py-3 bg-accent-primary hover:bg-accent-hover text-white font-bold rounded-xl text-sm shadow-sm transition disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {loading ? 'Procesando con AI...' : 'Comenzar Análisis'}
-          </button>
+          {activeMode === 'json' && !storeConnected ? (
+            <button
+              onClick={handleProcessJsonLocal}
+              disabled={loading || jsonRawData.length === 0}
+              className="px-6 py-3 bg-accent-blue hover:bg-blue-600 text-white font-bold rounded-xl text-sm shadow-sm transition disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Procesar Archivo JSON
+            </button>
+          ) : (
+            <button
+              onClick={handleStartAnalysis}
+              disabled={
+                loading || 
+                (activeMode === 'text' && !manualText.trim()) || 
+                ((activeMode === 'store' || activeMode === 'json') && (storeProducts.length === 0 || (analysisScope === 'product' && !Object.values(selectedStoreProducts).some(Boolean))))
+              }
+              className="px-6 py-3 bg-accent-primary hover:bg-accent-hover text-white font-bold rounded-xl text-sm shadow-sm transition disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {loading ? 'Procesando con AI...' : 'Comenzar Análisis'}
+            </button>
+          )}
         </div>
       </div>
 
